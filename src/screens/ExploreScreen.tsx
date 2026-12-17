@@ -1,44 +1,86 @@
-import { useMemo } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Loader2, RefreshCw } from 'lucide-react';
+import { MUSIC_CATEGORIES, useNavigationStore } from '../core';
+import { LatestChartsSection } from '../components/music/LatestChartsSection';
 import {
-  CURATED_PLAYLISTS,
-  MOCK_ALBUMS,
-  MOCK_ARTISTS,
-  MUSIC_CATEGORIES,
-  useNavigationStore,
-} from '../core';
-import { AlbumCard } from '../components/music/AlbumCard';
-import { ArtistCard } from '../components/music/ArtistCard';
-import { PlaylistCard } from '../components/music/PlaylistCard';
+  UnifiedAlbumCard,
+  UnifiedArtistCard,
+  UnifiedTrackRow,
+} from '../components/music/UnifiedResultCards';
 import { EmptyState } from '../components/ui/EmptyState';
+import { LoadingState } from '../components/ui/LoadingState';
 import { SectionHeader } from '../components/ui/SectionHeader';
+import { musicApiClient } from '../services/music/client/MusicApiClient';
+import {
+  deduplicateAlbums,
+  deduplicateArtists,
+  deduplicateTracks,
+} from '../services/music/core/MusicDeduplicator';
+import type {
+  UnifiedAlbum,
+  UnifiedArtist,
+  UnifiedTrack,
+} from '../services/music/core/types';
 
 export function ExploreScreen() {
   const selectedGenre = useNavigationStore((s) => s.exploreMood);
   const setSelectedGenre = useNavigationStore((s) => s.setExploreMood);
-  const navigate = useNavigationStore((s) => s.navigate);
 
-  const newReleases = useMemo(() => {
-    const base = MOCK_ALBUMS.filter((a) => a.isNewRelease);
-    return selectedGenre === 'All'
-      ? base
-      : base.filter((a) => a.genre === selectedGenre);
-  }, [selectedGenre]);
+  const [genreLoading, setGenreLoading] = useState(false);
+  const [genreError, setGenreError] = useState<string | null>(null);
+  const [genreTracks, setGenreTracks] = useState<UnifiedTrack[]>([]);
+  const [genreAlbums, setGenreAlbums] = useState<UnifiedAlbum[]>([]);
+  const [genreArtists, setGenreArtists] = useState<UnifiedArtist[]>([]);
+  const [retryToken, setRetryToken] = useState(0);
 
-  const popularAlbums = useMemo(() => {
-    const base = MOCK_ALBUMS.filter((a) => !a.isSingle);
-    return selectedGenre === 'All'
-      ? base
-      : base.filter((a) => a.genre === selectedGenre);
-  }, [selectedGenre]);
+  const abortRef = useRef<AbortController | null>(null);
 
-  const trendingArtists = useMemo(() => {
-    const sorted = [...MOCK_ARTISTS].sort(
-      (a, b) => b.monthlyListeners - a.monthlyListeners,
-    );
-    return selectedGenre === 'All'
-      ? sorted
-      : sorted.filter((a) => a.genre === selectedGenre);
-  }, [selectedGenre]);
+  useEffect(() => {
+    if (selectedGenre === 'All') {
+      abortRef.current?.abort();
+      setGenreLoading(false);
+      setGenreError(null);
+      setGenreTracks([]);
+      setGenreAlbums([]);
+      setGenreArtists([]);
+      return;
+    }
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    setGenreLoading(true);
+    setGenreError(null);
+
+    void musicApiClient
+      .search({
+        query: selectedGenre,
+        types: ['track', 'album', 'artist'],
+        sort: 'relevance',
+        limit: 12,
+        page: 1,
+        includeMockFallback: false,
+        signal: controller.signal,
+      })
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setGenreTracks([...deduplicateTracks(res.tracks).items]);
+        setGenreAlbums([...deduplicateAlbums(res.albums).items]);
+        setGenreArtists([...deduplicateArtists(res.artists).items]);
+      })
+      .catch((err) => {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        setGenreError(`Could not load ${selectedGenre} results right now.`);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setGenreLoading(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [selectedGenre, retryToken]);
 
   return (
     <div className="space-y-11">
@@ -47,8 +89,7 @@ export function ExploreScreen() {
           Explore
         </h1>
         <p className="max-w-xl text-[14px] text-[var(--text-secondary)]">
-          Discover new releases, genre collections, trending independent artists, and editorial
-          playlists.
+          Discover live global charts, new releases, charting artists, and genre collections.
         </p>
       </header>
 
@@ -57,8 +98,8 @@ export function ExploreScreen() {
         <SectionHeader
           headingId="explore-categories-heading"
           title="Music Categories & Genres"
-          subtitle="Select a genre collection to filter discovery below"
-          actionLabel={selectedGenre !== 'All' ? 'Show all genres' : undefined}
+          subtitle="Select a genre to search live releases below"
+          actionLabel={selectedGenre !== 'All' ? 'Show global charts' : undefined}
           onAction={selectedGenre !== 'All' ? () => setSelectedGenre('All') : undefined}
         />
 
@@ -74,10 +115,10 @@ export function ExploreScreen() {
             }`}
           >
             <p className="font-display text-[15px] font-semibold text-[var(--text-primary)]">
-              All Genres
+              All Charts
             </p>
             <p className="mt-1.5 text-[12px] text-[var(--text-secondary)]">
-              Explore music across all styles
+              Live global hits &amp; new releases
             </p>
           </button>
 
@@ -114,87 +155,105 @@ export function ExploreScreen() {
         </div>
       </section>
 
-      {/* New Releases (Horizontal Rail on mobile/tablet, crisp 4-col grid on desktop) */}
-      <section aria-labelledby="explore-new-releases-heading" className="space-y-4">
-        <SectionHeader
-          headingId="explore-new-releases-heading"
-          title={selectedGenre === 'All' ? 'New Releases' : `New in ${selectedGenre}`}
-          subtitle="Latest albums and singles"
-        />
-        {newReleases.length === 0 ? (
-          <EmptyState
-            title={`No new releases in ${selectedGenre}`}
-            description="Reset the genre filter to view all new arrivals across the catalog."
-            actionLabel="Show all genres"
-            onAction={() => setSelectedGenre('All')}
-          />
-        ) : (
-          <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar lg:grid lg:grid-cols-4 lg:overflow-visible">
-            {newReleases.map((album) => (
-              <div key={album.id} className="w-[184px] shrink-0 lg:w-auto">
-                <AlbumCard album={album} />
+      {selectedGenre === 'All' ? (
+        <LatestChartsSection showAlbumsAndArtists maxTracks={12} />
+      ) : (
+        <div className="space-y-9">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-[20px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+                {selectedGenre} Discovery
+              </h2>
+              <p className="mt-0.5 text-[13px] text-[var(--text-secondary)]">
+                Live tracks, albums, and artists matching {selectedGenre}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setRetryToken((t) => t + 1)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 text-[var(--accent-text)] ${genreLoading ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
+          </div>
+
+          {genreLoading ? (
+            <div className="space-y-6">
+              <div className="flex items-center gap-2 text-[13px] text-[var(--text-secondary)]">
+                <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-text)]" />
+                <span>Loading live {selectedGenre} music...</span>
               </div>
-            ))}
-          </div>
-        )}
-      </section>
+              <LoadingState variant="rows" count={6} />
+              <LoadingState variant="cards" count={4} />
+            </div>
+          ) : genreError ? (
+            <EmptyState
+              title={`Unable to load ${selectedGenre}`}
+              description={genreError}
+              actionLabel="Retry"
+              onAction={() => setRetryToken((t) => t + 1)}
+            />
+          ) : genreTracks.length === 0 && genreAlbums.length === 0 && genreArtists.length === 0 ? (
+            <EmptyState
+              title={`No results found in ${selectedGenre}`}
+              description="Try another genre above or view live global charts."
+              actionLabel="Show global charts"
+              onAction={() => setSelectedGenre('All')}
+            />
+          ) : (
+            <div className="space-y-9">
+              {genreTracks.length > 0 && (
+                <section aria-labelledby="explore-genre-tracks-heading" className="space-y-4">
+                  <SectionHeader
+                    headingId="explore-genre-tracks-heading"
+                    title={`${selectedGenre} Songs`}
+                  />
+                  <div className="design-card divide-y divide-[var(--border-subtle)] overflow-hidden">
+                    {genreTracks.slice(0, 12).map((track, idx) => (
+                      <UnifiedTrackRow
+                        key={`${track.canonicalId ?? track.id}-${idx}`}
+                        track={track}
+                        index={idx}
+                        allTracks={genreTracks}
+                        contextLabel={selectedGenre}
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
 
-      {/* Popular Albums */}
-      <section aria-labelledby="explore-popular-albums-heading" className="space-y-4">
-        <SectionHeader
-          headingId="explore-popular-albums-heading"
-          title={selectedGenre === 'All' ? 'Popular Albums' : `${selectedGenre} Albums`}
-          subtitle="Full-length records across the catalog"
-        />
-        {popularAlbums.length === 0 ? (
-          <EmptyState
-            title={`No albums in ${selectedGenre}`}
-            description="Try selecting another genre collection above."
-            actionLabel="Show all genres"
-            onAction={() => setSelectedGenre('All')}
-          />
-        ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-            {popularAlbums.map((album) => (
-              <AlbumCard key={album.id} album={album} />
-            ))}
-          </div>
-        )}
-      </section>
+              {genreAlbums.length > 0 && (
+                <section aria-labelledby="explore-genre-albums-heading" className="space-y-4">
+                  <SectionHeader
+                    headingId="explore-genre-albums-heading"
+                    title={`${selectedGenre} Albums`}
+                  />
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+                    {genreAlbums.slice(0, 8).map((album, idx) => (
+                      <UnifiedAlbumCard key={`${album.id}-${idx}`} album={album} />
+                    ))}
+                  </div>
+                </section>
+              )}
 
-      {/* Trending Artists */}
-      <section aria-labelledby="explore-artists-heading" className="space-y-4">
-        <SectionHeader
-          headingId="explore-artists-heading"
-          title="Trending Artists"
-          subtitle="Creators listeners are following right now"
-        />
-        {trendingArtists.length > 0 && (
-          <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar lg:grid lg:grid-cols-5 lg:overflow-visible">
-            {trendingArtists.map((artist) => (
-              <div key={artist.id} className="w-[172px] shrink-0 lg:w-auto">
-                <ArtistCard artist={artist} />
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Featured Playlists */}
-      <section aria-labelledby="explore-playlists-heading" className="space-y-4">
-        <SectionHeader
-          headingId="explore-playlists-heading"
-          title="Featured Playlists"
-          subtitle="Handpicked mood and genre playlists"
-          actionLabel="Manage playlists"
-          onAction={() => navigate('playlists')}
-        />
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-          {CURATED_PLAYLISTS.map((playlist) => (
-            <PlaylistCard key={playlist.id} playlist={playlist} />
-          ))}
+              {genreArtists.length > 0 && (
+                <section aria-labelledby="explore-genre-artists-heading" className="space-y-4">
+                  <SectionHeader
+                    headingId="explore-genre-artists-heading"
+                    title={`${selectedGenre} Artists`}
+                  />
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+                    {genreArtists.slice(0, 5).map((artist, idx) => (
+                      <UnifiedArtistCard key={`${artist.id}-${idx}`} artist={artist} />
+                    ))}
+                  </div>
+                </section>
+              )}
+            </div>
+          )}
         </div>
-      </section>
+      )}
     </div>
   );
 }

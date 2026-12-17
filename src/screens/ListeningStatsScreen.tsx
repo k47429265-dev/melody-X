@@ -11,8 +11,6 @@ import {
   User,
 } from 'lucide-react';
 import {
-  MOCK_ALBUMS,
-  MOCK_TRACKS,
   useLibraryStore,
   useNavigationStore,
 } from '../core';
@@ -58,8 +56,8 @@ export function ListeningStatsScreen() {
       computeListeningStats({
         listeningHistory,
         playbackEvents,
-        catalogTracks: [...MOCK_TRACKS, ...discoveredTracks],
-        catalogAlbums: MOCK_ALBUMS,
+        catalogTracks: discoveredTracks,
+        catalogAlbums: [],
         userPlaylists,
       }),
     [listeningHistory, playbackEvents, discoveredTracks, userPlaylists],

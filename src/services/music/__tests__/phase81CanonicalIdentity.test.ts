@@ -814,10 +814,24 @@ test('normal user-facing music UI files do not import or render provider badge/l
 // ============================================================================
 // 7. SWITCHABLE UI DESIGN MODES & SETTINGS INTEGRATION
 // ============================================================================
-test('UI_DESIGNS defines 3 distinct switchable modes without altering AppTheme palette keys', async () => {
-  const { UI_DESIGNS, THEME_PALETTES, usePreferencesStore } = await import('../../../core');
+test('UI_DESIGNS defines 6 curated design directions + 3 studio modes without altering AppTheme keys', async () => {
+  const {
+    UI_DESIGNS,
+    DESIGN_DIRECTION_IDS,
+    CLASSIC_STAGE_IDS,
+    THEME_PALETTES,
+    usePreferencesStore,
+  } = await import('../../../core');
 
-  assert.deepEqual(Object.keys(UI_DESIGNS), [
+  assert.deepEqual(DESIGN_DIRECTION_IDS, [
+    'penumbra',
+    'marque',
+    'cairn',
+    'aether',
+    'lucidbloom',
+    'cirrus',
+  ]);
+  assert.deepEqual(CLASSIC_STAGE_IDS, [
     'studio-stage',
     'editorial-vinyl',
     'liquid-glass',
@@ -828,17 +842,18 @@ test('UI_DESIGNS defines 3 distinct switchable modes without altering AppTheme p
     'light',
   ]);
 
+  assert.equal(UI_DESIGNS.cirrus.isDark, false);
+  assert.equal(UI_DESIGNS.cairn.useVinylStage, true);
+  assert.equal(UI_DESIGNS.aether.useGlassBackdrop, true);
   assert.equal(UI_DESIGNS['editorial-vinyl'].useVinylStage, true);
   assert.equal(UI_DESIGNS['liquid-glass'].useGlassBackdrop, true);
-  assert.equal(UI_DESIGNS['studio-stage'].useGlassBackdrop, false);
 
-  usePreferencesStore.getState().setUiDesign('editorial-vinyl');
-  assert.equal(usePreferencesStore.getState().uiDesign, 'editorial-vinyl');
-
-  usePreferencesStore.getState().setUiDesign('liquid-glass');
-  assert.equal(usePreferencesStore.getState().uiDesign, 'liquid-glass');
+  for (const id of DESIGN_DIRECTION_IDS) {
+    usePreferencesStore.getState().setUiDesign(id);
+    assert.equal(usePreferencesStore.getState().uiDesign, id);
+  }
 
   usePreferencesStore.getState().resetPreferences();
-  assert.equal(usePreferencesStore.getState().uiDesign, 'studio-stage');
+  assert.equal(usePreferencesStore.getState().uiDesign, 'penumbra');
 });
 

@@ -77,11 +77,339 @@ function parseReleaseTimestamp(dateStr: string | null | undefined): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+const RELEVANCE_STOPWORDS = new Set([
+  'a',
+  'an',
+  'and',
+  'at',
+  'by',
+  'for',
+  'in',
+  'is',
+  'it',
+  'of',
+  'on',
+  'or',
+  'the',
+  'to',
+  'with',
+]);
+
+const DERIVATIVE_TERMS = [
+  'remix',
+  'cover',
+  'karaoke',
+  'workout',
+  'lullaby',
+  'tribute',
+  'mashup',
+  'ringtone',
+  'sped up',
+  'slowed',
+  '8-bit',
+  '8 bit',
+  'dj',
+  'instrumental',
+];
+
+const COVER_SPAM_TERMS = [
+  'kidz bop',
+  'lullaby',
+  'lullapop',
+  'rockabye baby',
+  'punk goes pop',
+  'piano tribute',
+  'made famous by',
+  'glee cast',
+  'vitamin string',
+  'music box',
+  'karaoke',
+  'tribute',
+  'workout',
+  'cover version',
+];
+
+function normalizeSearchText(value: string | null | undefined): string {
+  if (!value) return '';
+  return value
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripTitleSuffixes(value: string | null | undefined): string {
+  if (!value) return '';
+  return normalizeSearchText(
+    value
+      .replace(/\s*\([^)]*\)/g, ' ')
+      .replace(/\s*\[[^\]]*\]/g, ' ')
+      .replace(/\s*-\s*(?:single|ep|deluxe(?:\s+edition)?)$/i, ' '),
+  );
+}
+
+interface ParsedQuery {
+  readonly normalized: string;
+  readonly tokens: readonly string[];
+  readonly meaningfulTokens: readonly string[];
+  readonly shouldFilterUnrelated: boolean;
+}
+
+function parseQueryForRelevance(query: string): ParsedQuery {
+  const normalized = normalizeSearchText(query);
+  const tokens = normalized ? normalized.split(' ').filter(Boolean) : [];
+  const filtered = tokens.filter((t) => t.length > 1 && !RELEVANCE_STOPWORDS.has(t));
+  const meaningfulTokens = filtered.length > 0 ? filtered : tokens;
+  return {
+    normalized,
+    tokens,
+    meaningfulTokens,
+    shouldFilterUnrelated: meaningfulTokens.some((t) => t.length >= 2),
+  };
+}
+
+function countTokenMatches(text: string, tokens: readonly string[]): number {
+  if (!text || tokens.length === 0) return 0;
+  const words = new Set(text.split(' '));
+  let hits = 0;
+  for (const token of tokens) {
+    if (token.length >= 2 ? words.has(token) : text.includes(token)) {
+      hits += 1;
+    }
+  }
+  return hits;
+}
+
+function scoreFieldMatch(
+  rawPrimary: string,
+  parsed: ParsedQuery,
+): { score: number; matchedAnyMeaningful: boolean } {
+  const full = normalizeSearchText(rawPrimary);
+  const base = stripTitleSuffixes(rawPrimary);
+  if (!full || !parsed.normalized) {
+    return { score: 0, matchedAnyMeaningful: false };
+  }
+
+  let score = 0;
+  if (full === parsed.normalized) {
+    score += 500;
+  } else if (base && base === parsed.normalized) {
+    score += 380;
+  } else if (
+    full.startsWith(`${parsed.normalized} `) ||
+    (base && base.startsWith(`${parsed.normalized} `))
+  ) {
+    score += 300;
+  } else if (full.includes(parsed.normalized)) {
+    score += 240;
+  }
+
+  const fullWordHits = countTokenMatches(full, parsed.tokens);
+  if (parsed.tokens.length > 1 && fullWordHits === parsed.tokens.length) {
+    score += 180;
+  }
+
+  const meaningfulHits = countTokenMatches(full, parsed.meaningfulTokens);
+  if (
+    parsed.meaningfulTokens.length > 0 &&
+    meaningfulHits === parsed.meaningfulTokens.length
+  ) {
+    score += 110;
+  }
+  score += meaningfulHits * 22;
+
+  return { score, matchedAnyMeaningful: meaningfulHits > 0 };
+}
+
+function computeTrackRelevanceScore(
+  track: UnifiedTrack,
+  parsed: ParsedQuery,
+  providerRank = 99,
+): number {
+  const titleEval = scoreFieldMatch(track.title, parsed);
+  const artistNorm = normalizeSearchText(track.artist);
+  const albumNorm = normalizeSearchText(track.album);
+  const genreNorm = normalizeSearchText(track.genre);
+
+  const artistHits = countTokenMatches(artistNorm, parsed.meaningfulTokens);
+  const albumHits = countTokenMatches(albumNorm, parsed.meaningfulTokens);
+  const genreHits = countTokenMatches(genreNorm, parsed.meaningfulTokens);
+
+  let score = titleEval.score;
+
+  if (artistNorm && artistNorm === parsed.normalized) {
+    score += 260;
+  } else if (artistNorm && parsed.normalized && artistNorm.includes(parsed.normalized)) {
+    score += 140;
+  }
+  score += artistHits * 16;
+
+  if (albumNorm && albumNorm === parsed.normalized && titleEval.score < 380) {
+    score += 120;
+  }
+  if (titleEval.score < 380) {
+    score += albumHits * 10;
+  }
+  score += genreHits * 4;
+
+  const matchedAnyMeaningful =
+    titleEval.matchedAnyMeaningful || artistHits > 0 || albumHits > 0 || genreHits > 0;
+
+  if (!matchedAnyMeaningful) {
+    return -300;
+  }
+
+  // Demote short spoken pronunciation / non-musical Wikimedia clips
+  const looksLikePronunciation =
+    /^(?:en|fr|de|es|it|nl|ru|pt|zh|ja|ko|ll-q\d+)[-_]/i.test(track.title.trim()) ||
+    (track.duration !== null && track.duration > 0 && track.duration <= 8);
+  if (looksLikePronunciation) {
+    score -= 220;
+  }
+
+  // Quality & metadata completeness tie-breakers
+  if (track.playbackType === 'direct-audio') {
+    score += 35;
+  } else if (track.playbackType === 'official-embed') {
+    score += 18;
+  }
+  if (track.artworkUrl) {
+    score += 14;
+  }
+  if (track.duration !== null && track.duration >= 30) {
+    score += 16;
+  }
+  if (
+    track.album &&
+    track.album !== track.title &&
+    track.album !== 'Wikimedia Commons Audio'
+  ) {
+    score += 18;
+  }
+  if (track.releaseDate) {
+    score += 8;
+  }
+  if (track.genre) {
+    score += 4;
+  }
+
+  const combinedTitleAlbumArtist = `${normalizeSearchText(track.title)} ${albumNorm} ${artistNorm}`;
+  const isCoverSpam = COVER_SPAM_TERMS.some(
+    (term) => combinedTitleAlbumArtist.includes(term) && !parsed.normalized.includes(term),
+  );
+  if (isCoverSpam) {
+    score -= 120;
+  }
+
+  // Prefer original studio LP recordings over covers/remixes/singles unless user asked for them
+  const combinedTitleAlbum = `${normalizeSearchText(track.title)} ${albumNorm}`;
+  const isDerivative = DERIVATIVE_TERMS.some(
+    (term) => combinedTitleAlbum.includes(term) && !parsed.normalized.includes(term),
+  );
+  const rawAlbumLower = (track.album ?? '').trim().toLowerCase();
+  const isSingleCoverAlbum =
+    rawAlbumLower.endsWith('- single') || rawAlbumLower.endsWith('(single)');
+
+  if (!isDerivative && !isCoverSpam && titleEval.score >= 380) {
+    score += 30;
+    if (track.album && !isSingleCoverAlbum && track.album !== 'Wikimedia Commons Audio') {
+      score += 22;
+    } else if (isSingleCoverAlbum && !parsed.normalized.includes('single')) {
+      score -= 12;
+    }
+  } else if (isDerivative) {
+    score -= 22;
+  }
+
+  if (titleEval.score >= 300) {
+    score += Math.max(0, 15 - providerRank);
+  }
+
+  return score;
+}
+
+function computeAlbumRelevanceScore(
+  album: UnifiedAlbum,
+  parsed: ParsedQuery,
+  providerRank = 99,
+): number {
+  const titleEval = scoreFieldMatch(album.title, parsed);
+  const artistNorm = normalizeSearchText(album.artist);
+  const artistHits = countTokenMatches(artistNorm, parsed.meaningfulTokens);
+
+  let score = titleEval.score;
+  if (artistNorm === parsed.normalized) {
+    score += 220;
+  }
+  score += artistHits * 16;
+
+  if (!titleEval.matchedAnyMeaningful && artistHits === 0) {
+    return -300;
+  }
+
+  if (album.artworkUrl) score += 14;
+  if (album.releaseDate) score += 8;
+  if (album.trackCount && album.trackCount > 1) score += 10;
+
+  const combinedAlbumArtist = `${normalizeSearchText(album.title)} ${artistNorm}`;
+  const isCoverSpam = COVER_SPAM_TERMS.some(
+    (term) => combinedAlbumArtist.includes(term) && !parsed.normalized.includes(term),
+  );
+  if (isCoverSpam) {
+    score -= 120;
+  }
+  if (titleEval.score >= 300) {
+    score += Math.max(0, 12 - providerRank);
+  }
+
+  return score;
+}
+
+function computeArtistRelevanceScore(
+  artist: UnifiedArtist,
+  parsed: ParsedQuery,
+  providerRank = 99,
+): number {
+  const nameEval = scoreFieldMatch(artist.name, parsed);
+  if (!nameEval.matchedAnyMeaningful) {
+    return -300;
+  }
+  let score = nameEval.score;
+  if (artist.artworkUrl) score += 12;
+  if (artist.genres.length > 0) score += 6;
+  if (nameEval.score >= 300) {
+    score += Math.max(0, 10 - providerRank);
+  }
+  return score;
+}
+
 function sortTracks(
   items: readonly UnifiedTrack[],
   sort: UnifiedSearchSort,
+  query: string,
+  providerRanks?: ReadonlyMap<string, number>,
 ): readonly UnifiedTrack[] {
-  if (sort === 'relevance') return items;
+  if (sort === 'relevance') {
+    const parsed = parseQueryForRelevance(query);
+    if (!parsed.normalized) return items;
+    const scored = items.map((item, idx) => ({
+      item,
+      idx,
+      score: computeTrackRelevanceScore(
+        item,
+        parsed,
+        providerRanks?.get(item.canonicalId ?? item.id) ?? 99,
+      ),
+    }));
+    const filtered = parsed.shouldFilterUnrelated
+      ? scored.filter((entry) => entry.score > 0)
+      : scored;
+    return filtered
+      .sort((a, b) => b.score - a.score || a.idx - b.idx)
+      .map((entry) => entry.item);
+  }
   const copy = [...items];
   if (sort === 'title') {
     return copy.sort((a, b) => a.title.localeCompare(b.title));
@@ -106,8 +434,24 @@ function sortTracks(
 function sortAlbums(
   items: readonly UnifiedAlbum[],
   sort: UnifiedSearchSort,
+  query: string,
+  providerRanks?: ReadonlyMap<string, number>,
 ): readonly UnifiedAlbum[] {
-  if (sort === 'relevance') return items;
+  if (sort === 'relevance') {
+    const parsed = parseQueryForRelevance(query);
+    if (!parsed.normalized) return items;
+    const scored = items.map((item, idx) => ({
+      item,
+      idx,
+      score: computeAlbumRelevanceScore(item, parsed, providerRanks?.get(item.id) ?? 99),
+    }));
+    const filtered = parsed.shouldFilterUnrelated
+      ? scored.filter((entry) => entry.score > 0)
+      : scored;
+    return filtered
+      .sort((a, b) => b.score - a.score || a.idx - b.idx)
+      .map((entry) => entry.item);
+  }
   const copy = [...items];
   if (sort === 'title') {
     return copy.sort((a, b) => a.title.localeCompare(b.title));
@@ -123,7 +467,24 @@ function sortAlbums(
 function sortArtists(
   items: readonly UnifiedArtist[],
   sort: UnifiedSearchSort,
+  query: string,
+  providerRanks?: ReadonlyMap<string, number>,
 ): readonly UnifiedArtist[] {
+  if (sort === 'relevance') {
+    const parsed = parseQueryForRelevance(query);
+    if (!parsed.normalized) return items;
+    const scored = items.map((item, idx) => ({
+      item,
+      idx,
+      score: computeArtistRelevanceScore(item, parsed, providerRanks?.get(item.id) ?? 99),
+    }));
+    const filtered = parsed.shouldFilterUnrelated
+      ? scored.filter((entry) => entry.score > 0)
+      : scored;
+    return filtered
+      .sort((a, b) => b.score - a.score || a.idx - b.idx)
+      .map((entry) => entry.item);
+  }
   if (sort === 'title') {
     return [...items].sort((a, b) => a.name.localeCompare(b.name));
   }
@@ -276,8 +637,22 @@ export class MusicEngine {
     const allArtists: UnifiedArtist[] = [];
     const providerStatuses: ProviderSearchStatus[] = [];
 
+    const trackProviderRanks = new Map<string, number>();
+    const albumProviderRanks = new Map<string, number>();
+    const artistProviderRanks = new Map<string, number>();
+
     for (const exec of executions) {
       providerStatuses.push(exec.status);
+      exec.tracks.forEach((t, idx) => {
+        const key = t.canonicalId ?? t.id;
+        if (!trackProviderRanks.has(key)) trackProviderRanks.set(key, idx);
+      });
+      exec.albums.forEach((a, idx) => {
+        if (!albumProviderRanks.has(a.id)) albumProviderRanks.set(a.id, idx);
+      });
+      exec.artists.forEach((a, idx) => {
+        if (!artistProviderRanks.has(a.id)) artistProviderRanks.set(a.id, idx);
+      });
       allTracks.push(...exec.tracks);
       allAlbums.push(...exec.albums);
       allArtists.push(...exec.artists);
@@ -320,9 +695,9 @@ export class MusicEngine {
     const dedupAlbums = deduplicateAlbums(allAlbums);
     const dedupArtists = deduplicateArtists(allArtists);
 
-    const sortedTracks = sortTracks(dedupTracks.items, sort);
-    const sortedAlbums = sortAlbums(dedupAlbums.items, sort);
-    const sortedArtists = sortArtists(dedupArtists.items, sort);
+    const sortedTracks = sortTracks(dedupTracks.items, sort, query, trackProviderRanks);
+    const sortedAlbums = sortAlbums(dedupAlbums.items, sort, query, albumProviderRanks);
+    const sortedArtists = sortArtists(dedupArtists.items, sort, query, artistProviderRanks);
 
     const hadError = providerStatuses.some(
       (s) => s.status === 'error' || s.status === 'timeout' || s.status === 'rate-limited',

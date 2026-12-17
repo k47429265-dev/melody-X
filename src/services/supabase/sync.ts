@@ -116,7 +116,10 @@ export function mergeCloudAndLocalLibrary(
     if (!cloudMatch) {
       // Preserve local-only playlists (e.g., created offline or awaiting migration)
       if (localPlaylist.ownerMode === 'account' || localPlaylist.cloudSyncState === 'pending') {
-        mergedPlaylistMap.set(localPlaylist.id, localPlaylist);
+        mergedPlaylistMap.set(localPlaylist.id, {
+          ...localPlaylist,
+          trackIds: Array.from(new Set(localPlaylist.trackIds)),
+        });
       }
       continue;
     }
@@ -129,6 +132,7 @@ export function mergeCloudAndLocalLibrary(
     ) {
       mergedPlaylistMap.set(localPlaylist.id, {
         ...localPlaylist,
+        trackIds: Array.from(new Set(localPlaylist.trackIds)),
         ownerMode: 'account',
       });
     }

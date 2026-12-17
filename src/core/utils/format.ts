@@ -58,6 +58,12 @@ export function formatProviderLabel(providerId: ProviderId): string {
       return 'Openverse Audio';
     case 'wikimedia':
       return 'Wikimedia Commons';
+    case 'ccmixter':
+      return 'ccMixter';
+    case 'itunes':
+      return 'Apple Previews';
+    case 'radiobrowser':
+      return 'Radio Browser';
     case 'soundcloud':
       return 'SoundCloud';
     case 'youtube':

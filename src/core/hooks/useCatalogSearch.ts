@@ -1,11 +1,6 @@
 import { useMemo } from 'react';
-import {
-  CURATED_PLAYLISTS,
-  MOCK_ALBUMS,
-  MOCK_ARTISTS,
-  MOCK_TRACKS,
-} from '../data/mockCatalog';
 import { useLibraryStore } from '../store/libraryStore';
+import { usePersonalizationStore } from '../../services/personalization/personalizationStore';
 import type { ProviderId, SearchResults, SearchScope } from '../types/music';
 
 export interface CatalogSearchOptions {
@@ -23,8 +18,7 @@ export interface CatalogSearchOutput {
 }
 
 /**
- * Reusable local search hook structured to mirror the Phase 3 multi-provider
- * search contract (tracks, albums, artists, playlists).
+ * Local library search hook scoped to user-created playlists and discovered tracks.
  */
 export function useCatalogSearch({
   query,
@@ -33,6 +27,7 @@ export function useCatalogSearch({
   genreFilter = 'All',
 }: CatalogSearchOptions): CatalogSearchOutput {
   const userPlaylists = useLibraryStore((s) => s.userPlaylists);
+  const discoveredTracks = usePersonalizationStore((s) => s.discoveredTracks);
 
   return useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -54,7 +49,7 @@ export function useCatalogSearch({
 
     const tracks =
       scope === 'all' || scope === 'tracks'
-        ? MOCK_TRACKS.filter((track) => {
+        ? discoveredTracks.filter((track) => {
             if (!matchesGenre(track.genre)) return false;
             if (!hasQuery) return true;
             return (
@@ -66,36 +61,9 @@ export function useCatalogSearch({
           })
         : [];
 
-    const artists =
-      scope === 'all' || scope === 'artists'
-        ? MOCK_ARTISTS.filter((artist) => {
-            if (!matchesGenre(artist.genre)) return false;
-            if (!hasQuery) return true;
-            return (
-              artist.name.toLowerCase().includes(normalized) ||
-              artist.genre.toLowerCase().includes(normalized) ||
-              artist.bio.toLowerCase().includes(normalized)
-            );
-          })
-        : [];
-
-    const albums =
-      scope === 'all' || scope === 'albums'
-        ? MOCK_ALBUMS.filter((album) => {
-            if (!matchesGenre(album.genre)) return false;
-            if (!hasQuery) return true;
-            return (
-              album.title.toLowerCase().includes(normalized) ||
-              album.artist.toLowerCase().includes(normalized) ||
-              album.genre.toLowerCase().includes(normalized)
-            );
-          })
-        : [];
-
-    const allPlaylists = [...userPlaylists, ...CURATED_PLAYLISTS];
     const playlists =
       scope === 'all' || scope === 'playlists'
-        ? allPlaylists.filter((playlist) => {
+        ? userPlaylists.filter((playlist) => {
             if (!hasQuery) return genreFilter === 'All';
             return (
               playlist.name.toLowerCase().includes(normalized) ||
@@ -105,10 +73,10 @@ export function useCatalogSearch({
         : [];
 
     return {
-      results: { tracks, albums, artists, playlists },
-      totalCount: tracks.length + artists.length + albums.length + playlists.length,
+      results: { tracks, albums: [], artists: [], playlists },
+      totalCount: tracks.length + playlists.length,
       hasQuery,
       isExternalProviderOnly: false,
     };
-  }, [genreFilter, providerFilter, query, scope, userPlaylists]);
+  }, [discoveredTracks,genreFilter, providerFilter, query, scope, userPlaylists]);
 }

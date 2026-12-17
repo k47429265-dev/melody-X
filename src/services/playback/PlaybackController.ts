@@ -1,4 +1,3 @@
-import { MOCK_TRACKS } from '../../core/data/mockCatalog';
 import { ArchivePlaybackAdapter } from '../playback-adapters/archive/ArchivePlaybackAdapter';
 import { AudiusPlaybackAdapter } from '../playback-adapters/audius/AudiusPlaybackAdapter';
 import { DirectAudioAdapter } from '../playback-adapters/direct-audio/DirectAudioAdapter';
@@ -51,12 +50,13 @@ export function createPlaybackController(options?: {
   registry.register(directAudioAdapter);
   registry.register(demoAdapter);
 
+  const initialQueue = options?.initialQueue ?? [];
   const manager = new PlaybackManager({
     registry,
-    initialQueue: options?.initialQueue ?? MOCK_TRACKS.slice(0, 8),
+    initialQueue,
     initialIndex: 0,
     initialVolume: 0.78,
-    initialContextLabel: 'Featured Demo Queue',
+    initialContextLabel: initialQueue.length > 0 ? 'Queue' : '',
     onTrackPlayed: options?.onTrackPlayed,
   });
 

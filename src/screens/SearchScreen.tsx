@@ -8,9 +8,7 @@ import {
   X,
 } from 'lucide-react';
 import {
-  CURATED_PLAYLISTS,
   MUSIC_CATEGORIES,
-  SEARCH_SUGGESTIONS,
   type SearchScope,
   useLibraryStore,
   useNavigationStore,
@@ -63,6 +61,9 @@ const KNOWN_REAL_PROVIDERS = new Set<MusicProviderId>([
   'audius',
   'openverse',
   'wikimedia',
+  'ccmixter',
+  'itunes',
+  'radiobrowser',
   'jamendo',
   'youtube',
   'soundcloud',
@@ -86,7 +87,10 @@ const DISCOVERY_SUGGESTIONS: readonly string[] = [
   'Ambient',
   'Beethoven',
   'Electronic',
-  ...SEARCH_SUGGESTIONS.slice(0, 4),
+  'Classical',
+  'Acoustic',
+  'Indie',
+  'Radio',
 ];
 
 function scopeToEntityTypes(scope: SearchScope): MusicEntityType[] {
@@ -145,7 +149,7 @@ export function SearchScreen() {
       return [];
     }
     const q = effectiveQuery.toLowerCase();
-    return [...userPlaylists, ...CURATED_PLAYLISTS].filter(
+    return userPlaylists.filter(
       (pl) =>
         pl.name.toLowerCase().includes(q) ||
         pl.description.toLowerCase().includes(q),
@@ -190,7 +194,7 @@ export function SearchScreen() {
           sort: sortBy,
           limit: 12,
           page: targetPage,
-          includeMockFallback: true,
+          includeMockFallback: false,
           signal: controller.signal,
         });
 
@@ -498,7 +502,7 @@ export function SearchScreen() {
             <EmptyState
               icon={<Search className="h-5 w-5" />}
               title={`No results found for "${effectiveQuery}"`}
-              description="Try another artist, song title, or genre such as Jazz, Ambient, Beethoven, or Soren Vale."
+              description="Try another artist, song title, or genre such as Jazz, Ambient, Beethoven, or Electronic."
               actionLabel="Reset Search"
               onAction={() => {
                 setSearchQuery('');
@@ -521,7 +525,7 @@ export function SearchScreen() {
                   <div className="divide-y divide-[var(--border-subtle)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
                     {tracks.map((track, idx) => (
                       <UnifiedTrackRow
-                        key={track.canonicalId ?? track.id}
+                        key={`${track.id}-${idx}`}
                         track={track}
                         index={idx}
                         allTracks={tracks}
@@ -572,7 +576,7 @@ export function SearchScreen() {
                 <section className="space-y-3">
                   <SectionHeader
                     title="Playlists"
-                    subtitle="Personal & curated playlists"
+                    subtitle="Your saved playlists"
                     rightSlot={
                       <span className="font-mono-tabular text-[12px] text-[var(--text-muted)]">
                         {matchedPlaylists.length}

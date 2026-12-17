@@ -1,7 +1,9 @@
+import { useEffect, useState } from 'react';
 import {
   BarChart3,
   Check,
   Cloud,
+  Columns2,
   Download,
   KeyRound,
   LogIn,
@@ -14,11 +16,12 @@ import {
 } from 'lucide-react';
 import {
   type AppTheme,
+  CLASSIC_STAGE_IDS,
+  DESIGN_DIRECTION_IDS,
   DEVELOPMENT_ROADMAP,
   type LayoutDensity,
   THEME_PALETTES,
   UI_DESIGNS,
-  type UiDesignMode,
   useLibraryStore,
   useNavigationStore,
   usePreferencesStore,
@@ -31,11 +34,6 @@ import {
   syncPersonalizationSettingsToCloud,
 } from '../services/supabase/personalizationDb';
 
-const DESIGN_KEYS: readonly UiDesignMode[] = [
-  'studio-stage',
-  'editorial-vinyl',
-  'liquid-glass',
-];
 const THEME_KEYS: readonly AppTheme[] = ['dark-violet', 'dark-obsidian', 'light'];
 const GENRE_OPTIONS = [
   'Electronic',
@@ -58,6 +56,8 @@ export function SettingsScreen() {
   const autoplaySimilar = usePreferencesStore((s) => s.autoplaySimilar);
   const normalizeVolume = usePreferencesStore((s) => s.normalizeVolume);
 
+  const [isCompareAllOpen, setIsCompareAllOpen] = useState(false);
+
   const setUiDesign = usePreferencesStore((s) => s.setUiDesign);
   const setTheme = usePreferencesStore((s) => s.setTheme);
   const setDensity = usePreferencesStore((s) => s.setDensity);
@@ -67,6 +67,29 @@ export function SettingsScreen() {
   const setAutoplaySimilar = usePreferencesStore((s) => s.setAutoplaySimilar);
   const setNormalizeVolume = usePreferencesStore((s) => s.setNormalizeVolume);
   const resetPreferences = usePreferencesStore((s) => s.resetPreferences);
+
+  // Keyboard shortcuts 1–6 while viewing Settings to quickly preview the 6 Design Directions
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const idx = Number.parseInt(event.key, 10) - 1;
+      if (idx >= 0 && idx < DESIGN_DIRECTION_IDS.length) {
+        setUiDesign(DESIGN_DIRECTION_IDS[idx]);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [setUiDesign]);
 
   const navigate = useNavigationStore((s) => s.navigate);
   const openProfile = useNavigationStore((s) => s.openProfile);
@@ -178,7 +201,7 @@ export function SettingsScreen() {
   );
 
   return (
-    <div className="space-y-10 max-w-3xl">
+    <div className="space-y-10 max-w-4xl">
       <header className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--border-subtle)] pb-6">
         <div>
           <h1 className="font-display text-[28px] sm:text-[34px] font-semibold tracking-[-0.025em] text-[var(--text-primary)]">
@@ -197,28 +220,245 @@ export function SettingsScreen() {
         </button>
       </header>
 
-      {/* Appearance, Interface Design & Color Palette Selection */}
+      {/* Design Directions Explorer (6 Themes + Side-by-Side Comparison + Classic Stage Presets) */}
       <section aria-labelledby="settings-appearance-heading" className="space-y-6">
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div className="space-y-3.5">
+          <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
               <h2
                 id="settings-appearance-heading"
-                className="font-display text-[18px] font-semibold text-[var(--text-primary)]"
+                className="font-display text-[18px] sm:text-[20px] font-semibold text-[var(--text-primary)]"
               >
-                Interface Design
+                Design Directions
               </h2>
               <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
-                Switch between three distinct visual architectures, typography pairings, and player stages.
+                Choose from six complete typographic and visual systems, or press keys 1–6 to switch live.
               </p>
             </div>
-            <span className="text-[12px] font-medium text-[var(--accent-text)]">
-              Active: {UI_DESIGNS[uiDesign].label}
-            </span>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="text-[12px] font-medium text-[var(--accent-text)]">
+                Active: {UI_DESIGNS[uiDesign].label}
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsCompareAllOpen((open) => !open)}
+                aria-pressed={isCompareAllOpen}
+                className="design-control inline-flex h-9 items-center gap-1.5 border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-elevated)] whitespace-nowrap shrink-0"
+              >
+                <Columns2 className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                <span>{isCompareAllOpen ? 'Single Grid View' : 'Compare All 6 Side-by-Side'}</span>
+              </button>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-            {DESIGN_KEYS.map((key) => {
+          {/* Interactive 6-Design Grid OR Expanded Side-by-Side Comparison Matrix */}
+          {isCompareAllOpen ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {DESIGN_DIRECTION_IDS.map((key) => {
+                const design = UI_DESIGNS[key];
+                const selected = uiDesign === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    data-design={key}
+                    onClick={() => setUiDesign(key)}
+                    aria-pressed={selected}
+                    className={`design-preview-scope group flex flex-col justify-between gap-4 border p-4 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60 ${
+                      selected
+                        ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/40'
+                        : 'border-[var(--border-subtle)] hover:border-[var(--accent)]'
+                    }`}
+                    style={{ borderRadius: `${Math.max(4, design.cardRadiusPx)}px` }}
+                  >
+                    {key === 'lucidbloom' && (
+                      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+                        <div className="absolute -left-6 -top-6 h-24 w-24 rounded-full bg-fuchsia-600/30 blur-xl" />
+                        <div className="absolute -bottom-6 -right-6 h-24 w-24 rounded-full bg-cyan-500/25 blur-xl" />
+                      </div>
+                    )}
+
+                    <div className="relative z-10 space-y-3 w-full">
+                      <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
+                        <div className="min-w-0">
+                          <span className="block text-[10px] tracking-[0.06em] text-[var(--text-muted)]">
+                            Option 0{design.number}
+                          </span>
+                          <p className="font-display text-[17px] leading-tight text-[var(--text-primary)] truncate">
+                            {design.label} — {design.tagline}
+                          </p>
+                        </div>
+                        <span className="design-btn-primary px-2.5 py-1 text-[11px] shrink-0">
+                          {selected ? 'Active' : 'Apply'}
+                        </span>
+                      </div>
+
+                      <div
+                        className="design-card p-3 space-y-2"
+                        style={{
+                          backgroundImage:
+                            key === 'aether'
+                              ? 'conic-gradient(from 140deg at 75% 30%, rgba(240,171,252,0.22), rgba(56,189,248,0.22), rgba(250,204,21,0.14))'
+                              : key === 'lucidbloom'
+                                ? 'radial-gradient(circle at 20% 20%, rgba(236,72,153,0.28), transparent 55%)'
+                                : undefined,
+                        }}
+                      >
+                        <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)]">
+                          <span>Featured Release</span>
+                          <span className="font-mono-tabular">3:42</span>
+                        </div>
+                        <p className="font-display text-[16px] leading-snug text-[var(--text-primary)]">
+                          Midnight Horizon
+                        </p>
+                        <p className="text-[11px] leading-snug text-[var(--text-secondary)] line-clamp-2">
+                          {design.description}
+                        </p>
+                        <div className="pt-1 flex items-center gap-2">
+                          <span className="design-btn-primary px-2.5 py-1 text-[10px] inline-block">
+                            Play Now
+                          </span>
+                          <span className="design-control border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-2.5 py-1 text-[10px] text-[var(--text-primary)]">
+                            Library
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="design-card p-2">
+                          <p className="text-[11px] font-medium text-[var(--text-primary)] truncate">
+                            Solar Drift
+                          </p>
+                          <p className="text-[10px] text-[var(--text-muted)] truncate">
+                            Ambient · 4:10
+                          </p>
+                        </div>
+                        <div className="design-card p-2">
+                          <p className="text-[11px] font-medium text-[var(--text-primary)] truncate">
+                            Velvet Pulse
+                          </p>
+                          <p className="text-[10px] text-[var(--text-muted)] truncate">
+                            Electronic · 3:28
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="relative z-10 flex w-full items-center justify-between border-t border-[var(--border-subtle)] pt-2 text-[10px] text-[var(--text-muted)]">
+                      <span className="truncate">{design.fontsLabel}</span>
+                      <span className="shrink-0 ml-2">{design.radiusLabel}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {DESIGN_DIRECTION_IDS.map((key) => {
+                const design = UI_DESIGNS[key];
+                const selected = uiDesign === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setUiDesign(key)}
+                    aria-pressed={selected}
+                    className={`design-card group flex flex-col justify-between p-3.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60 ${
+                      selected
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]/40'
+                        : 'hover:border-[var(--border-strong)] hover:bg-[var(--surface-card-elevated)]'
+                    }`}
+                  >
+                    <div className="w-full">
+                      {/* Live Scoped Mini Preview Stage using each Design's real CSS tokens */}
+                      <div
+                        aria-hidden="true"
+                        data-design={key}
+                        className="design-preview-scope relative h-24 w-full border border-[var(--border-subtle)] p-2.5 flex flex-col justify-between"
+                        style={{ borderRadius: `${Math.max(2, Math.min(14, design.cardRadiusPx))}px` }}
+                      >
+                        {key === 'lucidbloom' && (
+                          <div className="pointer-events-none absolute inset-0 overflow-hidden">
+                            <div className="absolute -left-3 -top-3 h-14 w-14 rounded-full bg-fuchsia-500/35 blur-md" />
+                            <div className="absolute -bottom-3 -right-3 h-14 w-14 rounded-full bg-cyan-400/30 blur-md" />
+                          </div>
+                        )}
+
+                        <div className="relative z-10 flex items-center justify-between gap-2">
+                          <span className="font-mono-tabular text-[10px] text-[var(--text-muted)]">
+                            0{design.number}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            {design.swatches.map((hex) => (
+                              <span
+                                key={hex}
+                                className="h-2.5 w-2.5 rounded-full border border-white/20"
+                                style={{ backgroundColor: hex }}
+                              />
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="relative z-10 design-card px-2.5 py-1.5 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="font-display text-[13px] leading-tight text-[var(--text-primary)] truncate">
+                              {design.label}
+                            </p>
+                            <p className="text-[10px] text-[var(--text-secondary)] truncate">
+                              {design.tagline}
+                            </p>
+                          </div>
+                          <span className="design-btn-primary px-2 py-0.5 text-[10px] shrink-0">
+                            Play
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="mt-3 flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-display text-[15px] text-[var(--text-primary)] truncate">
+                            {design.number}. {design.label}
+                          </p>
+                          <p className="text-[11px] text-[var(--accent-text)]">
+                            {design.tagline}
+                            {design.badge ? ` · ${design.badge}` : ''}
+                          </p>
+                        </div>
+                        {selected && (
+                          <Check className="h-4 w-4 shrink-0 text-[var(--accent-text)] mt-0.5" />
+                        )}
+                      </div>
+
+                      <p className="mt-2 text-[12px] leading-snug text-[var(--text-secondary)]">
+                        {design.description}
+                      </p>
+                    </div>
+
+                    <div className="mt-3 flex w-full items-center justify-between border-t border-[var(--border-subtle)] pt-2 text-[11px] text-[var(--text-muted)]">
+                      <span className="truncate">{design.fontsLabel}</span>
+                      <span className="shrink-0 ml-2">{design.radiusLabel}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Classic Studio Stage Modes & Color Palettes */}
+        <div className="space-y-3 pt-2">
+          <div>
+            <h3 className="font-display text-[15px] font-semibold text-[var(--text-primary)]">
+              Studio Stage Layouts &amp; Custom Color Palettes
+            </h3>
+            <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
+              Pair one of the three Studio Stage layouts with any Color Palette below.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {CLASSIC_STAGE_IDS.map((key) => {
               const design = UI_DESIGNS[key];
               const selected = uiDesign === key;
               return (
@@ -227,134 +467,44 @@ export function SettingsScreen() {
                   type="button"
                   onClick={() => setUiDesign(key)}
                   aria-pressed={selected}
-                  className={`design-card group flex flex-col justify-between p-3.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60 ${
+                  className={`design-card flex items-start justify-between gap-2 p-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60 ${
                     selected
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]/40'
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
                       : 'hover:border-[var(--border-strong)] hover:bg-[var(--surface-card-elevated)]'
                   }`}
                 >
-                  {/* Bespoke Mini Wireframe Preview */}
-                  <div className="w-full">
-                    <div
-                      aria-hidden="true"
-                      className={`relative h-24 w-full overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2 ${
-                        key === 'liquid-glass'
-                          ? 'rounded-[14px]'
-                          : key === 'editorial-vinyl'
-                            ? 'rounded-[6px]'
-                            : 'rounded-[10px]'
-                      }`}
-                    >
-                      {key === 'studio-stage' && (
-                        <div className="flex h-full flex-col justify-between gap-1.5">
-                          <div className="flex flex-1 gap-1.5">
-                            <div className="w-6 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-1 space-y-1">
-                              <div className="h-1 w-full rounded-full bg-[var(--accent)]" />
-                              <div className="h-1 w-3 rounded-full bg-[var(--text-muted)]/50" />
-                              <div className="h-1 w-3.5 rounded-full bg-[var(--text-muted)]/35" />
-                            </div>
-                            <div className="flex-1 grid grid-cols-3 gap-1">
-                              <div className="rounded-[5px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]" />
-                              <div className="rounded-[5px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]" />
-                              <div className="rounded-[5px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]" />
-                            </div>
-                          </div>
-                          <div className="h-3 w-full rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] flex items-center justify-between px-1.5">
-                            <div className="h-1 w-6 rounded-full bg-[var(--text-secondary)]/50" />
-                            <div className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
-                          </div>
-                        </div>
-                      )}
-
-                      {key === 'editorial-vinyl' && (
-                        <div className="flex h-full flex-col justify-between">
-                          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-1">
-                            <span
-                              style={{ fontFamily: "'Fraunces', Georgia, serif" }}
-                              className="text-[11px] font-semibold tracking-tight text-[var(--text-primary)]"
-                            >
-                              Editorial
-                            </span>
-                            <span className="h-1 w-5 bg-[var(--accent)]" />
-                          </div>
-                          <div className="flex items-center justify-center gap-2 py-1">
-                            <div className="relative flex items-center">
-                              <div className="h-9 w-9 rounded-[3px] border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] z-10" />
-                              <div className="-ml-4 h-8 w-8 rounded-full border border-white/20 bg-neutral-900 flex items-center justify-center">
-                                <div className="h-2.5 w-2.5 rounded-full bg-[var(--accent)]" />
-                              </div>
-                            </div>
-                            <div className="space-y-1 flex-1">
-                              <div className="h-1.5 w-12 bg-[var(--text-primary)]/70" />
-                              <div className="h-1 w-8 bg-[var(--text-muted)]/60" />
-                            </div>
-                          </div>
-                          <div className="h-[1px] w-full bg-[var(--border-subtle)]" />
-                        </div>
-                      )}
-
-                      {key === 'liquid-glass' && (
-                        <div className="relative flex h-full flex-col justify-between gap-1.5">
-                          <div className="pointer-events-none absolute -right-3 -top-3 h-14 w-14 rounded-full bg-[var(--accent)] opacity-35 blur-md" />
-                          <div className="relative flex flex-1 gap-1.5">
-                            <div className="w-6 rounded-[8px] border border-white/15 bg-white/[0.06] p-1 space-y-1">
-                              <div className="h-1.5 w-full rounded-full bg-[var(--accent)]" />
-                              <div className="h-1 w-3 rounded-full bg-white/30" />
-                            </div>
-                            <div className="flex-1 grid grid-cols-2 gap-1">
-                              <div className="rounded-[9px] border border-white/15 bg-white/[0.06]" />
-                              <div className="rounded-[9px] border border-white/15 bg-white/[0.06]" />
-                            </div>
-                          </div>
-                          <div className="relative h-3.5 w-full rounded-full border border-white/15 bg-white/[0.08] flex items-center justify-between px-2">
-                            <div className="h-1 w-7 rounded-full bg-white/50" />
-                            <div className="h-2 w-2 rounded-full bg-[var(--accent)]" />
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="mt-3 flex items-start justify-between gap-2">
-                      <div>
-                        <p className="font-display text-[14px] font-semibold text-[var(--text-primary)]">
-                          {design.label}
-                        </p>
-                        <p className="text-[11px] font-medium text-[var(--accent-text)]">
-                          {design.tagline}
-                        </p>
-                      </div>
-                      {selected && (
-                        <Check className="h-4 w-4 shrink-0 text-[var(--accent-text)] mt-0.5" />
-                      )}
-                    </div>
-
-                    <p className="mt-2 text-[12px] leading-snug text-[var(--text-secondary)]">
+                  <div className="min-w-0">
+                    <p className="font-display text-[14px] font-semibold text-[var(--text-primary)]">
+                      {design.label}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-[var(--accent-text)]">
+                      {design.tagline}
+                    </p>
+                    <p className="mt-1.5 text-[12px] leading-snug text-[var(--text-secondary)]">
                       {design.description}
                     </p>
                   </div>
-
-                  <p className="mt-3 pt-2.5 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]">
-                    {design.highlights.join(' · ')}
-                  </p>
+                  {selected && <Check className="h-4 w-4 shrink-0 text-[var(--accent-text)] mt-0.5" />}
                 </button>
               );
             })}
           </div>
-        </div>
 
-        <div className="space-y-3">
-          <h3 className="font-display text-[15px] font-semibold text-[var(--text-primary)]">
-            Color Palette
-          </h3>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {THEME_KEYS.map((key) => {
               const palette = THEME_PALETTES[key];
-              const selected = theme === key;
+              const usesCustomPalette = !UI_DESIGNS[uiDesign].usesCuratedPalette;
+              const selected = usesCustomPalette && theme === key;
               return (
                 <button
                   key={key}
                   type="button"
-                  onClick={() => setTheme(key)}
+                  onClick={() => {
+                    setTheme(key);
+                    if (UI_DESIGNS[uiDesign].usesCuratedPalette) {
+                      setUiDesign('studio-stage');
+                    }
+                  }}
                   aria-pressed={selected}
                   className={`design-card flex flex-col justify-between p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60 ${
                     selected

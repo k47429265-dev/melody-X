@@ -1,9 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Clock, Heart, Plus, Trash2 } from 'lucide-react';
 import {
-  getAlbumById,
-  getArtistById,
-  getTrackById,
   type LibrarySortOption,
   type LibraryTab,
   useLibraryStore,
@@ -17,6 +14,14 @@ import { TrackRow } from '../components/music/TrackRow';
 import { EmptyState } from '../components/ui/EmptyState';
 import { SearchBar } from '../components/ui/SearchBar';
 import { useAuthStore } from '../features/authentication/authStore';
+import {
+  buildLiveTrackMap,
+  collectLiveAlbums,
+  collectLiveArtists,
+  resolveLiveTracksByIds,
+} from '../services/music/charts/catalogLookup';
+import { useLatestCharts } from '../services/music/charts/useLatestCharts';
+import { usePersonalizationStore } from '../services/personalization/personalizationStore';
 
 interface LibraryScreenProps {
   onCreatePlaylist: () => void;
@@ -54,24 +59,39 @@ export function LibraryScreen({ onCreatePlaylist }: LibraryScreenProps) {
   const syncError = useAuthStore((s) => s.syncError);
   const openAuthModal = useAuthStore((s) => s.openAuthModal);
 
+  const queue = usePlayerStore((s) => s.queue);
   const playQueue = usePlayerStore((s) => s.playQueue);
+  const discoveredTracks = usePersonalizationStore((s) => s.discoveredTracks);
+  const { data: latestCharts } = useLatestCharts();
 
   const [filterText, setFilterText] = useState('');
   const [sortBy, setSortBy] = useState<LibrarySortOption>('recent');
 
   const query = filterText.trim().toLowerCase();
 
+  const liveTrackMap = useMemo(
+    () => buildLiveTrackMap(discoveredTracks, queue, latestCharts),
+    [discoveredTracks, queue, latestCharts],
+  );
+
+  const liveAlbumsById = useMemo(
+    () => new Map(collectLiveAlbums(discoveredTracks, latestCharts).map((a) => [a.id, a])),
+    [discoveredTracks, latestCharts],
+  );
+
+  const liveArtistsById = useMemo(
+    () => new Map(collectLiveArtists(discoveredTracks, latestCharts).map((a) => [a.id, a])),
+    [discoveredTracks, latestCharts],
+  );
+
   const favoriteTracks = useMemo(() => {
-    const resolved = favoriteTrackIds
-      .map((id) => getTrackById(id))
-      .filter((t): t is NonNullable<typeof t> => Boolean(t))
-      .filter(
-        (t) =>
-          !query ||
-          t.title.toLowerCase().includes(query) ||
-          t.artist.toLowerCase().includes(query) ||
-          t.album.toLowerCase().includes(query),
-      );
+    const resolved = resolveLiveTracksByIds(favoriteTrackIds, liveTrackMap).filter(
+      (t) =>
+        !query ||
+        t.title.toLowerCase().includes(query) ||
+        t.artist.toLowerCase().includes(query) ||
+        t.album.toLowerCase().includes(query),
+    );
     if (sortBy === 'title') {
       return [...resolved].sort((a, b) => a.title.localeCompare(b.title));
     }
@@ -79,11 +99,11 @@ export function LibraryScreen({ onCreatePlaylist }: LibraryScreenProps) {
       return [...resolved].sort((a, b) => a.artist.localeCompare(b.artist));
     }
     return resolved;
-  }, [favoriteTrackIds, query, sortBy]);
+  }, [favoriteTrackIds, liveTrackMap, query, sortBy]);
 
   const savedAlbums = useMemo(() => {
-    const resolved = savedAlbumIds
-      .map((id) => getAlbumById(id))
+    const resolved = Array.from(new Set(savedAlbumIds))
+      .map((id) => liveAlbumsById.get(id))
       .filter((a): a is NonNullable<typeof a> => Boolean(a))
       .filter(
         (a) =>
@@ -98,11 +118,11 @@ export function LibraryScreen({ onCreatePlaylist }: LibraryScreenProps) {
       return [...resolved].sort((a, b) => a.artist.localeCompare(b.artist));
     }
     return resolved;
-  }, [query, savedAlbumIds, sortBy]);
+  }, [liveAlbumsById, query, savedAlbumIds, sortBy]);
 
   const followedArtists = useMemo(() => {
-    const resolved = followedArtistIds
-      .map((id) => getArtistById(id))
+    const resolved = Array.from(new Set(followedArtistIds))
+      .map((id) => liveArtistsById.get(id))
       .filter((a): a is NonNullable<typeof a> => Boolean(a))
       .filter(
         (a) =>
@@ -114,7 +134,7 @@ export function LibraryScreen({ onCreatePlaylist }: LibraryScreenProps) {
       return [...resolved].sort((a, b) => a.name.localeCompare(b.name));
     }
     return resolved;
-  }, [followedArtistIds, query, sortBy]);
+  }, [followedArtistIds, liveArtistsById, query, sortBy]);
 
   const filteredPlaylists = useMemo(() => {
     const resolved = userPlaylists.filter(
@@ -130,15 +150,12 @@ export function LibraryScreen({ onCreatePlaylist }: LibraryScreenProps) {
   }, [query, sortBy, userPlaylists]);
 
   const recentTracks = useMemo(() => {
-    const resolved = recentlyPlayedTrackIds
-      .map((id) => getTrackById(id))
-      .filter((t): t is NonNullable<typeof t> => Boolean(t))
-      .filter(
-        (t) =>
-          !query ||
-          t.title.toLowerCase().includes(query) ||
-          t.artist.toLowerCase().includes(query),
-      );
+    const resolved = resolveLiveTracksByIds(recentlyPlayedTrackIds, liveTrackMap).filter(
+      (t) =>
+        !query ||
+        t.title.toLowerCase().includes(query) ||
+        t.artist.toLowerCase().includes(query),
+    );
     if (sortBy === 'title') {
       return [...resolved].sort((a, b) => a.title.localeCompare(b.title));
     }
@@ -146,7 +163,7 @@ export function LibraryScreen({ onCreatePlaylist }: LibraryScreenProps) {
       return [...resolved].sort((a, b) => a.artist.localeCompare(b.artist));
     }
     return resolved;
-  }, [query, recentlyPlayedTrackIds, sortBy]);
+  }, [liveTrackMap, query, recentlyPlayedTrackIds, sortBy]);
 
   const counts: Record<LibraryTab, number> = {
     favorites: favoriteTrackIds.length,

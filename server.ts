@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { createMusicEngine } from './src/services/music/createMusicEngine';
+import { LatestSongsReferenceService } from './src/services/music/charts/LatestSongsReferenceService';
 import { MusicEngineError } from './src/services/music/core/errors';
 import { UNAVAILABLE_RESEARCHED_PROVIDERS } from './src/services/music/core/ProviderConfig';
 import type {
@@ -34,6 +35,9 @@ const ALLOWED_PROVIDERS = new Set<MusicProviderId>([
   'audius',
   'openverse',
   'wikimedia',
+  'ccmixter',
+  'itunes',
+  'radiobrowser',
   'jamendo',
   'youtube',
   'soundcloud',
@@ -219,6 +223,7 @@ async function startServer(): Promise<void> {
   });
 
   const { engine } = createMusicEngine();
+  const latestSongsService = new LatestSongsReferenceService();
   const searchLimiter = new InMemoryRateLimiter({
     windowMs: 60_000,
     maxRequests: parseBoundedInt(process.env.API_SEARCH_RATE_LIMIT, 60, 10, 600),
@@ -320,6 +325,30 @@ async function startServer(): Promise<void> {
       health: engine.getProviderHealth(),
     });
   });
+
+  app.get(
+    '/api/music/latest',
+    createRateLimitMiddleware(detailLimiter, 'latest'),
+    async (req, res) => {
+      const abortController = new AbortController();
+      res.on('close', () => {
+        if (!res.writableEnded) {
+          abortController.abort();
+        }
+      });
+
+      try {
+        const bypassCache = req.query.refresh === 'true';
+        const payload = await latestSongsService.getLatestSongs({
+          bypassCache,
+          signal: abortController.signal,
+        });
+        res.json(payload);
+      } catch (error) {
+        sendSafeError(res, error);
+      }
+    },
+  );
 
   app.get(
     '/api/music/search',
@@ -499,6 +528,7 @@ async function startServer(): Promise<void> {
     'audius',
     'openverse',
     'wikimedia',
+    'ccmixter',
   ]);
   const MAX_OFFLINE_BYTES = 25 * 1024 * 1024; // 25 MB safety limit per track
 
@@ -523,7 +553,13 @@ async function startServer(): Promise<void> {
 
       const validatedUrl = validateAuthorizedDirectAudioUrl(
         rawUrl,
-        rawProvider as 'internet-archive' | 'jamendo' | 'audius' | 'openverse' | 'wikimedia',
+        rawProvider as
+          | 'internet-archive'
+          | 'jamendo'
+          | 'audius'
+          | 'openverse'
+          | 'wikimedia'
+          | 'ccmixter',
       );
       if (!validatedUrl) {
         res.status(403).json({

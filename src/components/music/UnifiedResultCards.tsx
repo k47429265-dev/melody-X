@@ -1,8 +1,9 @@
-import { ExternalLink, ListPlus, Pause, Play } from 'lucide-react';
+import { ExternalLink, Heart, ListPlus, Pause, Play, Plus } from 'lucide-react';
 import {
   formatDuration,
   type PlaybackMethod,
   type ProviderId,
+  useLibraryStore,
   useNavigationStore,
   usePlayerStore,
   usePreferencesStore,
@@ -18,6 +19,7 @@ import type {
   UnifiedArtist,
   UnifiedTrack,
 } from '../../services/music/core/types';
+import { usePersonalizationStore } from '../../services/personalization/personalizationStore';
 import { Artwork } from '../ui/Artwork';
 
 function mapProviderIdToPhase2(providerId: MusicProviderId): ProviderId {
@@ -30,6 +32,12 @@ function mapProviderIdToPhase2(providerId: MusicProviderId): ProviderId {
       return 'openverse';
     case 'wikimedia':
       return 'wikimedia';
+    case 'ccmixter':
+      return 'ccmixter';
+    case 'itunes':
+      return 'itunes';
+    case 'radiobrowser':
+      return 'radiobrowser';
     case 'jamendo':
       return 'jamendo';
     case 'youtube':
@@ -152,6 +160,11 @@ export function UnifiedTrackRow({
   const density = usePreferencesStore((s) => s.density);
   const openArtist = useNavigationStore((s) => s.openArtist);
   const openAlbum = useNavigationStore((s) => s.openAlbum);
+  const openAddToPlaylistModal = useNavigationStore((s) => s.openAddToPlaylistModal);
+
+  const favoriteTrackIds = useLibraryStore((s) => s.favoriteTrackIds);
+  const toggleFavoriteTrack = useLibraryStore((s) => s.toggleFavoriteTrack);
+  const recordDiscoveredTrack = usePersonalizationStore((s) => s.recordDiscoveredTrack);
 
   const queue = usePlayerStore((s) => s.queue);
   const currentIndex = usePlayerStore((s) => s.currentIndex);
@@ -170,6 +183,7 @@ export function UnifiedTrackRow({
           currentTrack.canonicalId === demoTrack.canonicalId)),
   );
   const isActivePlaying = isCurrent && isPlaying;
+  const isFavorite = favoriteTrackIds.includes(demoTrack.id);
 
   const isLocalMock = track.providerId === 'mock';
   const localArtistId =
@@ -187,6 +201,16 @@ export function UnifiedTrackRow({
         contextLabel,
       );
     }
+  };
+
+  const handleToggleFavorite = () => {
+    recordDiscoveredTrack(demoTrack);
+    toggleFavoriteTrack(demoTrack.id);
+  };
+
+  const handleOpenAddToPlaylist = () => {
+    recordDiscoveredTrack(demoTrack);
+    openAddToPlaylistModal(demoTrack.id);
   };
 
   return (
@@ -277,13 +301,40 @@ export function UnifiedTrackRow({
         </p>
       </div>
 
-      <div className="flex items-center gap-1 shrink-0">
+      <div className="flex items-center gap-0.5 shrink-0">
         <button
           type="button"
-          onClick={() => addToQueue(demoTrack)}
+          onClick={handleToggleFavorite}
+          aria-label={isFavorite ? `Remove ${demoTrack.title} from favorites` : `Save ${demoTrack.title} to favorites`}
+          aria-pressed={isFavorite}
+          className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60 ${
+            isFavorite
+              ? 'text-[var(--accent-text)]'
+              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          <Heart className={`h-4 w-4 ${isFavorite ? 'fill-current' : ''}`} strokeWidth={1.8} />
+        </button>
+
+        <button
+          type="button"
+          onClick={handleOpenAddToPlaylist}
+          aria-label={`Add ${demoTrack.title} to playlist`}
+          title="Add to playlist"
+          className="hidden sm:flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
+        >
+          <Plus className="h-4 w-4" strokeWidth={1.8} />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            recordDiscoveredTrack(demoTrack);
+            addToQueue(demoTrack);
+          }}
           aria-label={`Add ${demoTrack.title} to queue`}
           title="Add to queue"
-          className="hidden sm:flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+          className="hidden md:flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
         >
           <ListPlus className="h-4 w-4" strokeWidth={1.8} />
         </button>

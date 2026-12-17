@@ -3,7 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
-import { CURATED_PLAYLISTS, MOCK_ALBUMS, MOCK_ARTISTS, MOCK_TRACKS } from '../../../core/data/mockCatalog';
+import {
+  CURATED_PLAYLISTS,
+  MOCK_ALBUMS,
+  MOCK_ARTISTS,
+  MOCK_TRACKS,
+  resolvePlaylistTracks,
+} from '../../../core/data/mockCatalog';
+import { parseLibraryJson } from '../../../core/store/libraryStore';
 import type { PlayableTrack } from '../../playback/PlaybackState';
 import { buildRecommendations } from '../../recommendations/RecommendationEngine';
 import {
@@ -660,3 +667,50 @@ test('Personal data export schema and Phase 8 SQL migration enforce strict auth.
   }
   assert.match(sql, /auth\.uid\(\)\s*=\s*user_id/i);
 });
+
+test('Deduplicates duplicate track IDs (e.g., trk-01) in persisted library data and playlist resolution', () => {
+  const parsed = parseLibraryJson(
+    JSON.stringify({
+      favoriteTrackIds: ['trk-01', 'trk-04', 'trk-01'],
+      savedAlbumIds: ['alb-violet-horizon', 'alb-violet-horizon'],
+      followedArtistIds: ['art-soren-vale', 'art-soren-vale'],
+      recentlyPlayedTrackIds: ['trk-01', 'trk-04', 'trk-01', 'trk-07'],
+      userPlaylists: [
+        {
+          id: 'pl-dup-test',
+          name: 'Dup Test',
+          description: '',
+          ownerMode: 'guest',
+          artworkUrl: null,
+          trackIds: ['trk-01', 'trk-04', 'trk-01'],
+          createdAt: '2026-12-01T00:00:00.000Z',
+          updatedAt: '2026-12-01T00:00:00.000Z',
+        },
+        {
+          id: 'pl-dup-test',
+          name: 'Dup Playlist Id',
+          description: '',
+          ownerMode: 'guest',
+          artworkUrl: null,
+          trackIds: ['trk-02'],
+          createdAt: '2026-12-01T00:00:00.000Z',
+          updatedAt: '2026-12-01T00:00:00.000Z',
+        },
+      ],
+    }),
+  );
+
+  assert.deepEqual(parsed.favoriteTrackIds, ['trk-01', 'trk-04']);
+  assert.deepEqual(parsed.savedAlbumIds, ['alb-violet-horizon']);
+  assert.deepEqual(parsed.followedArtistIds, ['art-soren-vale']);
+  assert.deepEqual(parsed.recentlyPlayedTrackIds, ['trk-01', 'trk-04', 'trk-07']);
+  assert.equal(parsed.userPlaylists.length, 1);
+  assert.deepEqual(parsed.userPlaylists[0].trackIds, ['trk-01', 'trk-04']);
+
+  const resolved = resolvePlaylistTracks(['trk-01', 'trk-04', 'trk-01']);
+  assert.deepEqual(
+    resolved.map((t) => t.id),
+    ['trk-01', 'trk-04'],
+  );
+});
+

@@ -17,6 +17,7 @@ import {
   usePlayerStore,
   usePreferencesStore,
 } from '../../core';
+import { usePersonalizationStore } from '../../services/personalization/personalizationStore';
 import { Artwork } from '../ui/Artwork';
 
 interface TrackRowProps {
@@ -53,6 +54,7 @@ export function TrackRow({
 
   const favoriteTrackIds = useLibraryStore((s) => s.favoriteTrackIds);
   const toggleFavoriteTrack = useLibraryStore((s) => s.toggleFavoriteTrack);
+  const recordDiscoveredTrack = usePersonalizationStore((s) => s.recordDiscoveredTrack);
 
   const queue = usePlayerStore((s) => s.queue);
   const currentIndex = usePlayerStore((s) => s.currentIndex);
@@ -169,7 +171,10 @@ export function TrackRow({
       <div className="flex items-center gap-0.5 shrink-0">
         <button
           type="button"
-          onClick={() => toggleFavoriteTrack(track.id)}
+          onClick={() => {
+            recordDiscoveredTrack(track);
+            toggleFavoriteTrack(track.id);
+          }}
           aria-label={isFavorite ? `Remove ${track.title} from favorites` : `Save ${track.title} to favorites`}
           aria-pressed={isFavorite}
           className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60 ${
@@ -183,7 +188,10 @@ export function TrackRow({
 
         <button
           type="button"
-          onClick={() => openAddToPlaylistModal(track.id)}
+          onClick={() => {
+            recordDiscoveredTrack(track);
+            openAddToPlaylistModal(track.id);
+          }}
           aria-label={`Add ${track.title} to playlist`}
           title="Add to playlist"
           className="hidden sm:flex h-9 w-9 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"

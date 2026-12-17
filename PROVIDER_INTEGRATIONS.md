@@ -12,10 +12,17 @@ Unified Music uses a strictly modular, provider-agnostic discovery and playback 
 | `audius` | **Audius** | None (`AUDIUS_APP_NAME` optional) | Tracks, Albums, Artists | Authorized Direct Audio (`api.audius.co/v1/tracks/{id}/stream`) | Configured & Live-Capable |
 | `openverse` | **Openverse Audio** | None (Optional OAuth for higher quota) | Tracks | Authorized Direct Audio (allowlisted open hosts) + External Link | Configured & Live-Capable |
 | `wikimedia` | **Wikimedia Commons** | None | Tracks | Authorized Direct Audio (`upload.wikimedia.org`) | Configured & Live-Capable |
+| `ccmixter` | **ccMixter** | None | Tracks | Authorized Direct Audio (`ccmixter.org`, CC-licensed MP3/OGG/FLAC) | Configured & Live-Capable |
+| `itunes` | **Apple Previews** | None | Tracks, Albums, Artists | Official 30s Direct Audio Previews (`audio-ssl.itunes.apple.com`) | Configured & Live-Capable |
+| `radiobrowser` | **Radio Browser** | None | Live Stations | Safe HTTPS Live Radio Broadcast Streams | Configured & Live-Capable |
 | `jamendo` | **Jamendo** | `JAMENDO_CLIENT_ID` | Tracks, Albums, Artists | Authorized Direct Audio (`*.jamendo.com`) | Implemented (Requires Credentials) |
 | `youtube` | **YouTube** | `YOUTUBE_DATA_API_KEY` | Tracks, Artists | Official IFrame Player Embed Only | Implemented (Requires Credentials) |
 | `soundcloud` | **SoundCloud** | `SOUNDCLOUD_CLIENT_ID`, `SOUNDCLOUD_CLIENT_SECRET` | Tracks, Artists | Official SoundCloud Widget Embed Only | Implemented (Requires Credentials) |
 | `mock` | **Local Mock Catalog** | None | Tracks, Albums, Artists | Simulated Local Demo Player | Operational (Offline Fallback) |
+
+### Latest & Trending Songs Reference Engine (`GET /api/music/latest`)
+- Queries public **Spotify Charts** (`charts-spotify-com-service.spotify.com/public/v0/charts`), **YouTube Music** public Atom playlist feeds (`RELEASED`, `Top Songs Global`, `Top Songs US`), and **Apple Music Most-Played RSS**.
+- Deduplicates cross-platform entries via `CanonicalTrackIdentity` and enriches chart tracks with official YouTube embeds or 30s Apple iTunes audio previews so every trending entry plays directly in-app.
 
 ---
 

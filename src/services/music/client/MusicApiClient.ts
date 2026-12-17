@@ -2,6 +2,7 @@ import { recordClientEvent } from '../../monitoring/clientMonitor';
 import { MusicEngine } from '../core/MusicEngine';
 import { MusicRegistry } from '../core/MusicRegistry';
 import { UNAVAILABLE_RESEARCHED_PROVIDERS } from '../core/ProviderConfig';
+import type { LatestSongsResponse } from '../charts/LatestSongsReferenceService';
 import type {
   MusicEntityType,
   MusicProviderId,
@@ -149,6 +150,25 @@ export const musicApiClient = {
       throw new Error(`Unable to fetch provider health (HTTP ${response.status}).`);
     }
     return (await response.json()) as ProviderHealthApiResponse;
+  },
+
+  async getLatestSongs(options?: {
+    refresh?: boolean;
+    signal?: AbortSignal;
+  }): Promise<LatestSongsResponse> {
+    const url = buildApiUrl('/api/music/latest');
+    if (options?.refresh) {
+      url.searchParams.set('refresh', 'true');
+    }
+    const response = await fetch(url.toString(), {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: options?.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`Unable to load latest songs charts (HTTP ${response.status}).`);
+    }
+    return (await response.json()) as LatestSongsResponse;
   },
 
   async search(params: SearchApiParams): Promise<UnifiedSearchResponse> {

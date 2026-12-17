@@ -169,11 +169,11 @@ export function SourceManagementSection() {
             Loading provider registry and health metrics...
           </div>
         ) : (
-          providers.map((provider) => {
+          providers
+            .filter((provider) => !provider.isMock)
+            .map((provider) => {
             const prefKey = toPreferenceProviderKey(provider.id);
-            const userEnabled = provider.isMock
-              ? true
-              : preferredProviders.includes(prefKey);
+            const userEnabled = preferredProviders.includes(prefKey);
             const liveHealth = healthMap[provider.id] ?? provider.health;
             const healthUi = formatHealthBadge(provider, liveHealth);
 

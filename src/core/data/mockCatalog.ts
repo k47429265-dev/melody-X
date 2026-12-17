@@ -902,50 +902,50 @@ export const MUSIC_CATEGORIES: readonly MusicCategory[] = [
   },
   {
     id: 'cat-jazz',
-    name: 'Late Night Jazz',
-    tagline: 'Smoky brass & acoustic grooves',
-    genreKey: 'Late Night Jazz',
+    name: 'Jazz',
+    tagline: 'Warm brass & acoustic improvisation',
+    genreKey: 'Jazz',
     accentHex: '#D97706',
   },
   {
     id: 'cat-lofi',
-    name: 'Lo-Fi & Chill',
-    tagline: 'Tape warmth & rainy window beats',
-    genreKey: 'Lo-Fi & Chill',
+    name: 'Lo-Fi',
+    tagline: 'Tape warmth & chill instrumental beats',
+    genreKey: 'Lo-Fi',
     accentHex: '#A855F7',
   },
   {
     id: 'cat-indie',
-    name: 'Indie & Post-Rock',
-    tagline: 'Coastal guitars & cinematic swells',
-    genreKey: 'Indie & Post-Rock',
+    name: 'Indie',
+    tagline: 'Independent guitar & vocal releases',
+    genreKey: 'Indie',
     accentHex: '#3B82F6',
   },
   {
     id: 'cat-classical',
-    name: 'Modern Classical',
-    tagline: 'Resonant chamber strings',
-    genreKey: 'Modern Classical',
+    name: 'Classical',
+    tagline: 'Chamber strings & orchestral works',
+    genreKey: 'Classical',
     accentHex: '#94A3B8',
   },
   {
-    id: 'cat-synth',
-    name: 'Synth & Pulse',
-    tagline: 'Arpeggios & dark club momentum',
-    genreKey: 'Synth & Pulse',
+    id: 'cat-acoustic',
+    name: 'Acoustic',
+    tagline: 'Live sessions & stripped-back recordings',
+    genreKey: 'Acoustic',
     accentHex: '#C026D3',
   },
 ] as const;
 
 export const SEARCH_SUGGESTIONS: readonly string[] = [
-  'Soren Vale',
-  'Violet Horizon',
-  'Late Night Jazz',
-  'Mira Chen',
+  'Jazz',
   'Ambient',
-  'Midnight Violet',
-  'Nyx Circuit',
-  'Salt & Glass',
+  'Beethoven',
+  'Electronic',
+  'Classical',
+  'Acoustic',
+  'Indie',
+  'Radio',
 ] as const;
 
 export function getTrackById(trackId: string): Track | undefined {
@@ -979,7 +979,7 @@ export function getAlbumsByArtist(artistId: string): readonly Album[] {
 }
 
 export function resolvePlaylistTracks(trackIds: readonly string[]): Track[] {
-  return trackIds
+  return Array.from(new Set(trackIds))
     .map((id) => getTrackById(id))
     .filter((t): t is Track => Boolean(t));
 }

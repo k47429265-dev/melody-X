@@ -1,12 +1,14 @@
 import { ArrowLeft, ListMusic, Settings } from 'lucide-react';
 import {
-  getAlbumById,
-  getArtistById,
-  getCuratedPlaylistById,
   getRouteDefinition,
   useLibraryStore,
   useNavigationStore,
 } from '../../core';
+import {
+  collectLiveAlbums,
+  collectLiveArtists,
+} from '../../services/music/charts/catalogLookup';
+import { usePersonalizationStore } from '../../services/personalization/personalizationStore';
 import { BrandMark } from '../ui/BrandMark';
 
 export function MobileTopBar() {
@@ -16,20 +18,23 @@ export function MobileTopBar() {
   const navigate = useNavigationStore((s) => s.navigate);
   const getUserPlaylistById = useLibraryStore((s) => s.getUserPlaylistById);
 
+  const discoveredTracks = usePersonalizationStore((s) => s.discoveredTracks);
   const canGoBack = history.length > 1;
 
   const resolveTitle = (): string => {
     switch (currentView.name) {
       case 'album':
-        return getAlbumById(currentView.albumId)?.title ?? 'Album';
-      case 'artist':
-        return getArtistById(currentView.artistId)?.name ?? 'Artist';
-      case 'playlist':
         return (
-          getUserPlaylistById(currentView.playlistId)?.name ??
-          getCuratedPlaylistById(currentView.playlistId)?.name ??
-          'Playlist'
+          collectLiveAlbums(discoveredTracks).find((a) => a.id === currentView.albumId)?.title ??
+          'Album'
         );
+      case 'artist':
+        return (
+          collectLiveArtists(discoveredTracks).find((a) => a.id === currentView.artistId)?.name ??
+          'Artist'
+        );
+      case 'playlist':
+        return getUserPlaylistById(currentView.playlistId)?.name ?? 'Playlist';
       case 'profile':
         return 'Account Profile';
       case 'history':

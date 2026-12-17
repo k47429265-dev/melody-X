@@ -53,13 +53,7 @@ export function Sidebar({ onCreatePlaylist }: SidebarProps) {
             type="button"
             onClick={() => navigate(route.id)}
             aria-current={isActive ? 'page' : undefined}
-            className={`group flex w-full items-center gap-3 px-3 py-2.5 text-left text-[14px] font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60 whitespace-nowrap ${
-              uiDesign === 'liquid-glass'
-                ? 'rounded-2xl'
-                : uiDesign === 'editorial-vinyl'
-                  ? 'rounded-lg'
-                  : 'rounded-xl'
-            } ${
+            className={`design-control group flex w-full items-center gap-3 px-3 py-2.5 text-left text-[14px] font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60 whitespace-nowrap ${
               isActive
                 ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
                 : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-elevated)] hover:text-[var(--text-primary)]'
@@ -95,9 +89,11 @@ export function Sidebar({ onCreatePlaylist }: SidebarProps) {
   const asideDesignClass =
     uiDesign === 'liquid-glass'
       ? 'rounded-[24px] border border-[var(--specular-border)] bg-[var(--surface-card)] backdrop-blur-xl shadow-xl shadow-black/25'
-      : uiDesign === 'editorial-vinyl'
-        ? 'border-r border-[var(--border-subtle)] bg-[var(--bg-canvas)]'
-        : 'border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)]';
+      : uiDesign === 'aether' || uiDesign === 'lucidbloom'
+        ? 'border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] backdrop-blur-xl'
+        : uiDesign === 'editorial-vinyl' || uiDesign === 'cairn'
+          ? 'border-r border-[var(--border-subtle)] bg-[var(--bg-canvas)]'
+          : 'border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)]';
 
   return (
     <aside
@@ -177,7 +173,7 @@ export function Sidebar({ onCreatePlaylist }: SidebarProps) {
           onClick={() =>
             authMode === 'authenticated' ? openProfile() : openAuthModal('login')
           }
-          className="flex w-full items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
+          className="design-control flex w-full items-center justify-between border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
         >
           <div className="min-w-0">
             <p className="text-[13px] font-medium text-[var(--text-primary)] truncate">

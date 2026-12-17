@@ -1,36 +1,36 @@
 import { useMemo, useState } from 'react';
 import { Laptop, Pause, Play, RefreshCw, Sparkles, X } from 'lucide-react';
 import {
-  CURATED_PLAYLISTS,
   formatDuration,
   getTimeOfDayGreeting,
-  getTrackById,
-  getTracksByAlbum,
-  MOCK_ALBUMS,
-  MOCK_ARTISTS,
-  MOCK_TRACKS,
   useLibraryStore,
   useNavigationStore,
   usePlayerStore,
   usePreferencesStore,
 } from '../core';
-import { AlbumCard } from '../components/music/AlbumCard';
-import { ArtistCard } from '../components/music/ArtistCard';
+import { LatestChartsSection } from '../components/music/LatestChartsSection';
 import { PlaylistCard } from '../components/music/PlaylistCard';
 import { TrackRow } from '../components/music/TrackRow';
+import {
+  UnifiedAlbumCard,
+  UnifiedArtistCard,
+  unifiedTrackToDemoTrack,
+} from '../components/music/UnifiedResultCards';
 import { Artwork } from '../components/ui/Artwork';
+import { LoadingState } from '../components/ui/LoadingState';
 import { SectionHeader } from '../components/ui/SectionHeader';
 import {
   detectSessionConflicts,
   prepareManualSessionRestore,
 } from '../services/continuity/PlaybackSessionSync';
+import { useLatestCharts } from '../services/music/charts/useLatestCharts';
+import { deduplicateTracks } from '../services/music/core/MusicDeduplicator';
+import type { PlayableTrack } from '../services/playback/PlaybackState';
 import { usePersonalizationStore } from '../services/personalization/personalizationStore';
 import { buildRecommendations } from '../services/recommendations/RecommendationEngine';
 
 export function HomeScreen() {
   const navigate = useNavigationStore((s) => s.navigate);
-  const openAlbum = useNavigationStore((s) => s.openAlbum);
-  const openArtist = useNavigationStore((s) => s.openArtist);
 
   const favoriteTrackIds = useLibraryStore((s) => s.favoriteTrackIds);
   const savedAlbumIds = useLibraryStore((s) => s.savedAlbumIds);
@@ -57,6 +57,8 @@ export function HomeScreen() {
   const togglePlayPause = usePlayerStore((s) => s.togglePlayPause);
   const uiDesign = usePreferencesStore((s) => s.uiDesign);
 
+  const { data: latestCharts, loading: chartsLoading } = useLatestCharts();
+
   const [refreshSeed, setRefreshSeed] = useState(0);
   const [dismissedBannerId, setDismissedBannerId] = useState<string | null>(null);
 
@@ -71,13 +73,29 @@ export function HomeScreen() {
     [playbackSyncEnabled, deviceSessions, deviceId],
   );
 
+  const liveChartTracks = useMemo<PlayableTrack[]>(() => {
+    if (!latestCharts) return [];
+    const combined = deduplicateTracks([
+      ...latestCharts.latestReleases,
+      ...latestCharts.globalCharts,
+    ]).items;
+    const playable = combined.filter(
+      (t) => t.playbackType === 'direct-audio' || t.playbackType === 'official-embed',
+    );
+    const ordered = playable.length > 0 ? playable : combined;
+    return ordered.map(unifiedTrackToDemoTrack);
+  }, [latestCharts]);
+
+  const heroTrack = liveChartTracks[0] ?? null;
+  const quickAccessTracks = useMemo(() => liveChartTracks.slice(0, 6), [liveChartTracks]);
+
   const recommendations = useMemo(
     () =>
       buildRecommendations({
         enabled: recommendationsEnabled,
-        catalogTracks: MOCK_TRACKS,
-        catalogArtists: MOCK_ARTISTS,
-        catalogAlbums: MOCK_ALBUMS,
+        catalogTracks: liveChartTracks,
+        catalogArtists: [],
+        catalogAlbums: [],
         discoveredTracks,
         favoriteTrackIds,
         savedAlbumIds,
@@ -92,6 +110,7 @@ export function HomeScreen() {
       }),
     [
       recommendationsEnabled,
+      liveChartTracks,
       discoveredTracks,
       favoriteTrackIds,
       savedAlbumIds,
@@ -106,41 +125,19 @@ export function HomeScreen() {
     ],
   );
 
-  const quickAccessAlbums = useMemo(() => MOCK_ALBUMS.slice(0, 6), []);
-  const featuredAlbums = useMemo(
-    () => MOCK_ALBUMS.filter((a) => a.isFeatured).slice(0, 4),
-    [],
-  );
-
-  const recentlyPlayedTracks = useMemo(
-    () =>
-      recentlyPlayedTrackIds
-        .map((id) => getTrackById(id))
-        .filter((t): t is NonNullable<typeof t> => Boolean(t))
-        .slice(0, 6),
-    [recentlyPlayedTrackIds],
-  );
-
-  const trendingTracks = useMemo(
-    () => [...MOCK_TRACKS].sort((a, b) => b.plays - a.plays).slice(0, 6),
-    [],
-  );
-
-  const popularArtists = useMemo(
-    () =>
-      [...MOCK_ARTISTS]
-        .sort((a, b) => b.monthlyListeners - a.monthlyListeners)
-        .slice(0, 5),
-    [],
-  );
-
-  const recentlyAddedTracks = useMemo(
-    () =>
-      [...MOCK_TRACKS]
-        .sort((a, b) => b.addedAt.localeCompare(a.addedAt))
-        .slice(0, 5),
-    [],
-  );
+  const recentlyPlayedTracks = useMemo(() => {
+    const byId = new Map<string, PlayableTrack>();
+    for (const track of [...discoveredTracks, ...liveChartTracks]) {
+      if (!byId.has(track.id)) byId.set(track.id, track);
+      if (track.canonicalId && !byId.has(track.canonicalId)) {
+        byId.set(track.canonicalId, track);
+      }
+    }
+    return Array.from(new Set(recentlyPlayedTrackIds))
+      .map((id) => byId.get(id))
+      .filter((t): t is PlayableTrack => Boolean(t))
+      .slice(0, 6);
+  }, [discoveredTracks, liveChartTracks, recentlyPlayedTrackIds]);
 
   const restoreCandidate = continuityConflict.mostRecentOther;
   const showContinuityBanner =
@@ -190,7 +187,7 @@ export function HomeScreen() {
         </div>
       )}
 
-      {/* Personalized Greeting + Featured Spotlight + Quick-Access Grid */}
+      {/* Personalized Greeting + Live Featured Spotlight + Quick-Access Grid */}
       <section aria-labelledby="home-greeting" className="space-y-6">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div>
@@ -201,32 +198,42 @@ export function HomeScreen() {
               {greeting}
             </h1>
             <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
-              Unified music discovery, personalized recommendations, and seamless playback.
+              Live global music discovery, personalized recommendations, and seamless playback.
             </p>
           </div>
         </div>
 
         {/* Design-Adaptive Hero Spotlight */}
-        {featuredAlbums[0] && (() => {
-          const heroAlbum = featuredAlbums[0];
-          const isHeroActive = currentTrack?.albumId === heroAlbum.id;
+        {chartsLoading && !heroTrack ? (
+          <LoadingState variant="cards" count={1} />
+        ) : heroTrack ? (() => {
+          const isHeroActive = Boolean(
+            currentTrack &&
+              (currentTrack.id === heroTrack.id ||
+                (currentTrack.canonicalId &&
+                  heroTrack.canonicalId &&
+                  currentTrack.canonicalId === heroTrack.canonicalId)),
+          );
           const isHeroPlaying = isHeroActive && isPlaying;
-          const heroTracks = getTracksByAlbum(heroAlbum.id);
 
           return (
             <div
               className={`design-card relative overflow-hidden p-5 sm:p-7 ${
-                uiDesign === 'editorial-vinyl'
+                uiDesign === 'editorial-vinyl' || uiDesign === 'cairn'
                   ? 'border-[var(--border-strong)]'
                   : ''
               }`}
+              style={{ backgroundImage: 'var(--hero-glow)' }}
             >
-              {uiDesign === 'liquid-glass' && heroAlbum.artworkUrl && (
+              {(uiDesign === 'liquid-glass' ||
+                uiDesign === 'aether' ||
+                uiDesign === 'lucidbloom') &&
+                heroTrack.artworkUrl && (
                 <div
                   aria-hidden="true"
                   className="pointer-events-none absolute -right-12 -top-12 h-64 w-64 rounded-full opacity-25 blur-3xl"
                   style={{
-                    backgroundImage: `url(${heroAlbum.artworkUrl})`,
+                    backgroundImage: `url(${heroTrack.artworkUrl})`,
                     backgroundSize: 'cover',
                     backgroundPosition: 'center',
                   }}
@@ -236,7 +243,7 @@ export function HomeScreen() {
               <div className="relative flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
                 <div className="flex flex-col sm:flex-row sm:items-center gap-6 min-w-0 flex-1">
                   <div className="relative w-36 sm:w-44 shrink-0">
-                    {uiDesign === 'editorial-vinyl' && (
+                    {(uiDesign === 'editorial-vinyl' || uiDesign === 'cairn') && (
                       <div
                         aria-hidden="true"
                         className={`hidden sm:block absolute -right-7 top-2 bottom-2 aspect-square rounded-full border border-white/15 bg-gradient-to-br from-neutral-800 via-neutral-950 to-neutral-900 shadow-lg ${
@@ -248,8 +255,8 @@ export function HomeScreen() {
                       </div>
                     )}
                     <Artwork
-                      src={heroAlbum.artworkUrl}
-                      alt={`${heroAlbum.title} featured artwork`}
+                      src={heroTrack.artworkUrl}
+                      alt={`${heroTrack.title} featured artwork`}
                       size="lg"
                       priority
                       className="relative z-10 shadow-xl shadow-black/35"
@@ -258,16 +265,16 @@ export function HomeScreen() {
 
                   <div className="min-w-0 flex-1 space-y-2.5 sm:pl-2">
                     <p className="text-[12px] font-medium text-[var(--accent-text)]">
-                      Featured Release · {heroAlbum.genre} · {heroAlbum.releaseYear}
+                      Featured Live Release · {heroTrack.genre} · {heroTrack.releaseYear}
                     </p>
                     <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[var(--text-primary)] truncate">
-                      {heroAlbum.title}
+                      {heroTrack.title}
                     </h2>
                     <p className="text-[14px] font-medium text-[var(--text-secondary)] truncate">
-                      {heroAlbum.artist}
-                    </p>
-                    <p className="max-w-xl text-[13px] leading-relaxed text-[var(--text-muted)] line-clamp-2">
-                      {heroAlbum.description}
+                      {heroTrack.artist}
+                      {heroTrack.album && heroTrack.album !== 'Single'
+                        ? ` · ${heroTrack.album}`
+                        : ''}
                     </p>
 
                     <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -276,31 +283,33 @@ export function HomeScreen() {
                         onClick={() => {
                           if (isHeroActive) {
                             togglePlayPause();
-                          } else if (heroTracks.length > 0) {
-                            playQueue(heroTracks, 0, { contextLabel: heroAlbum.title });
+                          } else {
+                            playQueue(liveChartTracks, 0, {
+                              contextLabel: 'Latest & Trending Songs',
+                            });
                           }
                         }}
-                        className="design-control inline-flex h-11 items-center gap-2 bg-[var(--accent)] px-5 text-[13px] font-semibold text-[var(--accent-ink)] transition-colors hover:bg-[var(--accent-hover)] whitespace-nowrap shrink-0"
+                        className="design-btn-primary inline-flex h-11 items-center gap-2 px-5 text-[13px] whitespace-nowrap shrink-0"
                       >
                         {isHeroPlaying ? (
                           <>
                             <Pause className="h-4 w-4 fill-current" />
-                            <span>Pause Release</span>
+                            <span>Pause Track</span>
                           </>
                         ) : (
                           <>
                             <Play className="h-4 w-4 fill-current" />
-                            <span>Play Release</span>
+                            <span>Play Now</span>
                           </>
                         )}
                       </button>
 
                       <button
                         type="button"
-                        onClick={() => openAlbum(heroAlbum.id)}
+                        onClick={() => navigate('explore')}
                         className="design-control inline-flex h-11 items-center gap-2 border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)]/70 px-4 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-surface-hover)] whitespace-nowrap shrink-0"
                       >
-                        <span>Explore Album</span>
+                        <span>Explore Charts</span>
                       </button>
                     </div>
                   </div>
@@ -308,71 +317,89 @@ export function HomeScreen() {
               </div>
             </div>
           );
-        })()}
+        })() : null}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {quickAccessAlbums.map((album) => {
-            const isAlbumActive = currentTrack?.albumId === album.id;
-            const isAlbumPlaying = isAlbumActive && isPlaying;
-            return (
-              <div
-                key={album.id}
-                onClick={() => openAlbum(album.id)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    openAlbum(album.id);
-                  }
-                }}
-                className="design-card design-card-interactive group flex cursor-pointer items-center gap-3.5 overflow-hidden pr-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
-              >
-                <Artwork
-                  src={album.artworkUrl}
-                  alt={album.title}
-                  size="md"
-                  className="rounded-none border-0 border-r border-[var(--border-subtle)]"
-                />
-                <div className="min-w-0 flex-1 py-2">
-                  <p className="truncate font-display text-[14px] font-semibold text-[var(--text-primary)]">
-                    {album.title}
-                  </p>
-                  <p className="truncate text-[12px] text-[var(--text-secondary)]">
-                    {album.artist}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (isAlbumActive) {
+        {quickAccessTracks.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {quickAccessTracks.map((track, idx) => {
+              const isTrackActive = Boolean(
+                currentTrack &&
+                  (currentTrack.id === track.id ||
+                    (currentTrack.canonicalId &&
+                      track.canonicalId &&
+                      currentTrack.canonicalId === track.canonicalId)),
+              );
+              const isTrackPlaying = isTrackActive && isPlaying;
+              return (
+                <div
+                  key={`${track.canonicalId ?? track.id}-${idx}`}
+                  onClick={() => {
+                    if (isTrackActive) {
                       togglePlayPause();
-                      return;
-                    }
-                    const tracks = getTracksByAlbum(album.id);
-                    if (tracks.length > 0) {
-                      playQueue(tracks, 0, { contextLabel: album.title });
+                    } else {
+                      playTrack(track, liveChartTracks, 'Latest & Trending Songs');
                     }
                   }}
-                  aria-label={isAlbumPlaying ? `Pause ${album.title}` : `Play ${album.title}`}
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-ink)] shadow transition-opacity ${
-                    isAlbumActive
-                      ? 'opacity-100'
-                      : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
-                  }`}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      if (isTrackActive) {
+                        togglePlayPause();
+                      } else {
+                        playTrack(track, liveChartTracks, 'Latest & Trending Songs');
+                      }
+                    }
+                  }}
+                  className="design-card design-card-interactive group flex cursor-pointer items-center gap-3.5 overflow-hidden pr-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
                 >
-                  {isAlbumPlaying ? (
-                    <Pause className="h-3.5 w-3.5 fill-current" />
-                  ) : (
-                    <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
-                  )}
-                </button>
-              </div>
-            );
-          })}
-        </div>
+                  <Artwork
+                    src={track.artworkUrl}
+                    alt={track.title}
+                    size="md"
+                    className="rounded-none border-0 border-r border-[var(--border-subtle)]"
+                  />
+                  <div className="min-w-0 flex-1 py-2">
+                    <p className="truncate font-display text-[14px] font-semibold text-[var(--text-primary)]">
+                      {track.title}
+                    </p>
+                    <p className="truncate text-[12px] text-[var(--text-secondary)]">
+                      {track.artist}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (isTrackActive) {
+                        togglePlayPause();
+                      } else {
+                        playTrack(track, liveChartTracks, 'Latest & Trending Songs');
+                      }
+                    }}
+                    aria-label={isTrackPlaying ? `Pause ${track.title}` : `Play ${track.title}`}
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-ink)] shadow transition-opacity ${
+                      isTrackActive
+                        ? 'opacity-100'
+                        : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+                    }`}
+                  >
+                    {isTrackPlaying ? (
+                      <Pause className="h-3.5 w-3.5 fill-current" />
+                    ) : (
+                      <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
+                    )}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
+
+      {/* Latest & Trending Songs (Live Chart References) */}
+      <LatestChartsSection maxTracks={8} />
 
       {/* Smart Music Recommendations (Phase 8) */}
       <section aria-labelledby="home-recommended-heading" className="space-y-4">
@@ -414,8 +441,17 @@ export function HomeScreen() {
             Personalized recommendations are paused in your Privacy &amp; Personalization settings.
           </div>
         ) : recommendations.recommendedForYou.length === 0 ? (
-          <div className="design-card p-6 text-[13px] text-[var(--text-secondary)]">
-            No remaining recommendations after dismissals. Reset dismissed tracks in Settings to repopulate picks.
+          <div className="design-card flex flex-wrap items-center justify-between gap-3 p-6 text-[13px] text-[var(--text-secondary)]">
+            <span>
+              Play or favorite a few tracks across Search and Latest Charts to build personalized picks.
+            </span>
+            <button
+              type="button"
+              onClick={() => navigate('search')}
+              className="font-medium text-[var(--accent-text)] hover:underline"
+            >
+              Search Music
+            </button>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -471,45 +507,6 @@ export function HomeScreen() {
         )}
       </section>
 
-      {/* Discover New Artists (from Recommendation Engine) */}
-      {recommendations.enabled && recommendations.discoverNewArtists.length > 0 && (
-        <section aria-labelledby="home-discover-artists-heading" className="space-y-4">
-          <SectionHeader
-            headingId="home-discover-artists-heading"
-            title="Discover New Artists"
-            subtitle="Artists you haven't followed yet that match your listening profile"
-          />
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {recommendations.discoverNewArtists.slice(0, 3).map((rec) => (
-              <button
-                key={rec.artist.id}
-                type="button"
-                onClick={() => openArtist(rec.artist.id)}
-                className="design-card design-card-interactive flex items-center gap-3.5 p-3.5 text-left"
-              >
-                <Artwork
-                  src={rec.artist.artworkUrl}
-                  alt={rec.artist.name}
-                  size="sm"
-                  shape="circle"
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-display text-[14px] font-semibold text-[var(--text-primary)]">
-                    {rec.artist.name}
-                  </p>
-                  <p className="truncate text-[12px] text-[var(--text-secondary)]">
-                    {rec.artist.genre}
-                  </p>
-                  <p className="mt-1 truncate text-[11px] text-[var(--accent-text)]">
-                    {rec.reason}
-                  </p>
-                </div>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
       {/* Similar Tracks */}
       {recommendations.enabled &&
         recommendations.similarTracks.length > 0 &&
@@ -518,7 +515,7 @@ export function HomeScreen() {
             <SectionHeader
               headingId="home-similar-heading"
               title={`Similar to "${recommendations.anchorTrackTitle}"`}
-              subtitle="Matched by genre, artist relationships, and era"
+              subtitle="Matched by genre and artist relationships"
               actionLabel="Play similar"
               onAction={() =>
                 playQueue(
@@ -541,22 +538,6 @@ export function HomeScreen() {
             </div>
           </section>
         )}
-
-      {/* Featured Albums */}
-      <section aria-labelledby="home-featured-heading" className="space-y-4">
-        <SectionHeader
-          headingId="home-featured-heading"
-          title="Featured Albums"
-          subtitle="Editorial selections across electronic, jazz, lo-fi, and dark synth"
-          actionLabel="Explore all"
-          onAction={() => navigate('explore')}
-        />
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          {featuredAlbums.map((album) => (
-            <AlbumCard key={album.id} album={album} />
-          ))}
-        </div>
-      </section>
 
       {/* Recently Played */}
       {recentlyPlayedTracks.length > 0 && (
@@ -582,86 +563,59 @@ export function HomeScreen() {
         </section>
       )}
 
-      {/* Trending Music */}
-      <section aria-labelledby="home-trending-heading" className="space-y-4">
-        <SectionHeader
-          headingId="home-trending-heading"
-          title="Trending Music"
-          subtitle="Most-played tracks across your catalog"
-          actionLabel="Play all"
-          onAction={() =>
-            playQueue(trendingTracks, 0, { contextLabel: 'Trending Music' })
-          }
-        />
-        <div className="design-card divide-y divide-[var(--border-subtle)] overflow-hidden">
-          {trendingTracks.map((track, idx) => (
-            <TrackRow
-              key={track.id}
-              track={track}
-              index={idx}
-              contextQueue={trendingTracks}
-              contextLabel="Trending Music"
-              showPlays
-            />
-          ))}
-        </div>
-      </section>
+      {/* Top Charting Albums (Live) */}
+      {latestCharts && latestCharts.trendingAlbums.length > 0 && (
+        <section aria-labelledby="home-chart-albums-heading" className="space-y-4">
+          <SectionHeader
+            headingId="home-chart-albums-heading"
+            title="Top Charting Albums"
+            subtitle="Popular releases across global listening charts"
+            actionLabel="Explore all"
+            onAction={() => navigate('explore')}
+          />
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            {latestCharts.trendingAlbums.slice(0, 4).map((album, idx) => (
+              <UnifiedAlbumCard key={`${album.id}-${idx}`} album={album} />
+            ))}
+          </div>
+        </section>
+      )}
 
-      {/* Popular Artists */}
-      <section aria-labelledby="home-artists-heading" className="space-y-4">
-        <SectionHeader
-          headingId="home-artists-heading"
-          title="Popular Artists"
-          subtitle="Independent creators across genres"
-          actionLabel="Explore artists"
-          onAction={() => navigate('explore')}
-        />
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-          {popularArtists.map((artist) => (
-            <ArtistCard key={artist.id} artist={artist} />
-          ))}
-        </div>
-      </section>
+      {/* Charting Artists (Live) */}
+      {latestCharts && latestCharts.trendingArtists.length > 0 && (
+        <section aria-labelledby="home-chart-artists-heading" className="space-y-4">
+          <SectionHeader
+            headingId="home-chart-artists-heading"
+            title="Charting Artists"
+            subtitle="Artists leading current global releases"
+            actionLabel="Explore artists"
+            onAction={() => navigate('explore')}
+          />
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+            {latestCharts.trendingArtists.slice(0, 5).map((artist, idx) => (
+              <UnifiedArtistCard key={`${artist.id}-${idx}`} artist={artist} />
+            ))}
+          </div>
+        </section>
+      )}
 
-      {/* Recommended Playlists */}
-      <section aria-labelledby="home-playlists-heading" className="space-y-4">
-        <SectionHeader
-          headingId="home-playlists-heading"
-          title="Recommended Playlists"
-          subtitle="Curated collections built for focus, night drives, and discovery"
-          actionLabel="All playlists"
-          onAction={() => navigate('playlists')}
-        />
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-          {CURATED_PLAYLISTS.map((playlist) => (
-            <PlaylistCard key={playlist.id} playlist={playlist} />
-          ))}
-        </div>
-      </section>
-
-      {/* Recently Added Tracks */}
-      <section aria-labelledby="home-added-heading" className="space-y-4">
-        <SectionHeader
-          headingId="home-added-heading"
-          title="Recently Added Tracks"
-          subtitle="Fresh arrivals added to your catalog"
-          actionLabel="Play newest"
-          onAction={() =>
-            playQueue(recentlyAddedTracks, 0, { contextLabel: 'Recently Added' })
-          }
-        />
-        <div className="design-card divide-y divide-[var(--border-subtle)] overflow-hidden">
-          {recentlyAddedTracks.map((track, idx) => (
-            <TrackRow
-              key={track.id}
-              track={track}
-              index={idx}
-              contextQueue={recentlyAddedTracks}
-              contextLabel="Recently Added"
-            />
-          ))}
-        </div>
-      </section>
+      {/* Your Playlists */}
+      {userPlaylists.length > 0 && (
+        <section aria-labelledby="home-playlists-heading" className="space-y-4">
+          <SectionHeader
+            headingId="home-playlists-heading"
+            title="Your Playlists"
+            subtitle="Collections you built and saved"
+            actionLabel="All playlists"
+            onAction={() => navigate('playlists')}
+          />
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+            {userPlaylists.slice(0, 5).map((playlist) => (
+              <PlaylistCard key={playlist.id} playlist={playlist} />
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

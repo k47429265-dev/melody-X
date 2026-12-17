@@ -19,9 +19,6 @@ import {
 import {
   formatDuration,
   formatTotalDuration,
-  getCuratedPlaylistById,
-  MOCK_TRACKS,
-  resolvePlaylistTracks,
   useLibraryStore,
   useNavigationStore,
   usePlayerStore,
@@ -34,6 +31,12 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { SearchBar } from '../components/ui/SearchBar';
 import { SectionHeader } from '../components/ui/SectionHeader';
 import { formatPlaylistSyncLabel } from '../features/playlists/playlistSync';
+import {
+  buildLiveTrackMap,
+  resolveLiveTracksByIds,
+} from '../services/music/charts/catalogLookup';
+import { useLatestCharts } from '../services/music/charts/useLatestCharts';
+import { usePersonalizationStore } from '../services/personalization/personalizationStore';
 import {
   exportPlaylistToJson,
   exportPlaylistToM3u,
@@ -73,10 +76,15 @@ export function PlaylistDetailScreen({ playlistId }: PlaylistDetailScreenProps) 
   );
   const reorderPlaylistTrack = useLibraryStore((s) => s.reorderPlaylistTrack);
 
+  const queue = usePlayerStore((s) => s.queue);
   const contextLabel = usePlayerStore((s) => s.contextLabel);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const playQueue = usePlayerStore((s) => s.playQueue);
   const togglePlayPause = usePlayerStore((s) => s.togglePlayPause);
+
+  const discoveredTracks = usePersonalizationStore((s) => s.discoveredTracks);
+  const recordDiscoveredTrack = usePersonalizationStore((s) => s.recordDiscoveredTrack);
+  const { data: latestCharts } = useLatestCharts();
 
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
@@ -90,14 +98,20 @@ export function PlaylistDetailScreen({ playlistId }: PlaylistDetailScreenProps) 
   const [bulkSelectMode, setBulkSelectMode] = useState(false);
   const [selectedTrackIds, setSelectedTrackIds] = useState<string[]>([]);
 
-  const userPlaylist = userPlaylists.find((p) => p.id === playlistId);
-  const curatedPlaylist = getCuratedPlaylistById(playlistId);
-  const playlist = userPlaylist ?? curatedPlaylist;
+  const playlist = userPlaylists.find((p) => p.id === playlistId);
+
+  const liveTrackMap = useMemo(
+    () => buildLiveTrackMap(discoveredTracks, queue, latestCharts),
+    [discoveredTracks, queue, latestCharts],
+  );
 
   const availableTracksToAdd = useMemo(() => {
     if (!playlist) return [];
     const q = trackFilter.trim().toLowerCase();
-    return MOCK_TRACKS.filter((t) => {
+    const candidates = Array.from(
+      new Map(Array.from(liveTrackMap.values()).map((t) => [t.id, t])).values(),
+    );
+    return candidates.filter((t) => {
       if (playlist.trackIds.includes(t.id)) return false;
       if (!q) return true;
       return (
@@ -106,11 +120,11 @@ export function PlaylistDetailScreen({ playlistId }: PlaylistDetailScreenProps) 
         t.album.toLowerCase().includes(q)
       );
     });
-  }, [playlist, trackFilter]);
+  }, [liveTrackMap, playlist, trackFilter]);
 
   const allResolvedTracks = useMemo(
-    () => (playlist ? resolvePlaylistTracks(playlist.trackIds) : []),
-    [playlist],
+    () => (playlist ? resolveLiveTracksByIds(playlist.trackIds, liveTrackMap) : []),
+    [liveTrackMap, playlist],
   );
 
   const displayedTracks = useMemo(() => {
@@ -557,8 +571,8 @@ export function PlaylistDetailScreen({ playlistId }: PlaylistDetailScreenProps) 
               <h2 className="font-display text-[17px] font-semibold text-[var(--text-primary)]">
                 Add Tracks to "{playlist.name}"
               </h2>
-              <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
-                Search the local catalog and click Add to append tracks.
+                <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
+                Add tracks from your discovered history or live charts, or search the catalog for more.
               </p>
             </div>
             <SearchBar
@@ -570,9 +584,18 @@ export function PlaylistDetailScreen({ playlistId }: PlaylistDetailScreenProps) 
           </div>
 
           {availableTracksToAdd.length === 0 ? (
-            <p className="py-6 text-center text-[13px] text-[var(--text-muted)]">
-              No remaining tracks match your filter.
-            </p>
+            <div className="py-6 text-center space-y-2">
+              <p className="text-[13px] text-[var(--text-muted)]">
+                No matching tracks ready to add right now.
+              </p>
+              <button
+                type="button"
+                onClick={() => navigate('search')}
+                className="text-[12px] font-medium text-[var(--accent-text)] hover:underline"
+              >
+                Search live music catalog
+              </button>
+            </div>
           ) : (
             <div className="max-h-72 overflow-y-auto divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
               {availableTracksToAdd.map((track) => (
@@ -593,7 +616,10 @@ export function PlaylistDetailScreen({ playlistId }: PlaylistDetailScreenProps) 
                   </div>
                   <button
                     type="button"
-                    onClick={() => addTrackToPlaylist(playlist.id, track.id)}
+                    onClick={() => {
+                      recordDiscoveredTrack(track);
+                      addTrackToPlaylist(playlist.id, track.id);
+                    }}
                     className="inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--accent-soft)] px-3 text-[12px] font-semibold text-[var(--accent-text)] hover:bg-[var(--accent)] hover:text-[var(--accent-ink)] transition-colors whitespace-nowrap shrink-0"
                   >
                     <Plus className="h-3.5 w-3.5" />

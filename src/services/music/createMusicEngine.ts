@@ -5,10 +5,13 @@ import {
   type ProviderRuntimeSettings,
 } from './core/ProviderConfig';
 import { AudiusProvider } from './providers/audius/AudiusProvider';
+import { CcMixterProvider } from './providers/ccmixter/CcMixterProvider';
 import { InternetArchiveProvider } from './providers/internet-archive/InternetArchiveProvider';
+import { ITunesProvider } from './providers/itunes/ITunesProvider';
 import { JamendoProvider } from './providers/jamendo/JamendoProvider';
 import { MockProvider } from './providers/mock/MockProvider';
 import { OpenverseProvider } from './providers/openverse/OpenverseProvider';
+import { RadioBrowserProvider } from './providers/radiobrowser/RadioBrowserProvider';
 import { SoundCloudProvider } from './providers/soundcloud/SoundCloudProvider';
 import { WikimediaProvider } from './providers/wikimedia/WikimediaProvider';
 import { YouTubeProvider } from './providers/youtube/YouTubeProvider';
@@ -63,6 +66,30 @@ export function createMusicEngine(options: CreateMusicEngineOptions = {}): {
       fetchFn: options.fetchFn,
     }),
     settings.enabledProviders.wikimedia,
+  );
+
+  registry.register(
+    new CcMixterProvider({
+      enabled: settings.enabledProviders.ccmixter,
+      fetchFn: options.fetchFn,
+    }),
+    settings.enabledProviders.ccmixter,
+  );
+
+  registry.register(
+    new ITunesProvider({
+      enabled: settings.enabledProviders.itunes,
+      fetchFn: options.fetchFn,
+    }),
+    settings.enabledProviders.itunes,
+  );
+
+  registry.register(
+    new RadioBrowserProvider({
+      enabled: settings.enabledProviders.radiobrowser,
+      fetchFn: options.fetchFn,
+    }),
+    settings.enabledProviders.radiobrowser,
   );
 
   registry.register(

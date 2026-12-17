@@ -45,13 +45,21 @@ export function isAllowedHostSuffix(hostname: string, suffixes: readonly string[
 }
 
 const DIRECT_AUDIO_HOST_ALLOWLIST: Record<
-  'internet-archive' | 'jamendo' | 'audius' | 'openverse' | 'wikimedia',
+  | 'internet-archive'
+  | 'jamendo'
+  | 'audius'
+  | 'openverse'
+  | 'wikimedia'
+  | 'ccmixter'
+  | 'itunes',
   readonly string[]
 > = {
   'internet-archive': ['archive.org'],
   jamendo: ['jamendo.com'],
   audius: ['audius.co'],
   wikimedia: ['upload.wikimedia.org', 'wikimedia.org'],
+  ccmixter: ['ccmixter.org', 'dig.ccmixter.org'],
+  itunes: ['audio-ssl.itunes.apple.com', 'itunes.apple.com'],
   openverse: [
     'jamendo.com',
     'upload.wikimedia.org',
@@ -69,7 +77,14 @@ const DIRECT_AUDIO_HOST_ALLOWLIST: Record<
  */
 export function validateAuthorizedDirectAudioUrl(
   rawUrl: unknown,
-  provider: 'internet-archive' | 'jamendo' | 'audius' | 'openverse' | 'wikimedia',
+  provider:
+    | 'internet-archive'
+    | 'jamendo'
+    | 'audius'
+    | 'openverse'
+    | 'wikimedia'
+    | 'ccmixter'
+    | 'itunes',
 ): string | null {
   const parsed = parseSafeHttpUrl(rawUrl);
   if (!parsed) return null;
@@ -83,6 +98,15 @@ export function validateAuthorizedDirectAudioUrl(
   if (parsed.protocol === 'http:') {
     parsed.protocol = 'https:';
   }
+  return parsed.toString();
+}
+
+/**
+ * Validates public HTTPS radio stream URLs (blocking private/local hosts and non-HTTPS streams).
+ */
+export function validateSafePublicHttpsAudioUrl(rawUrl: unknown): string | null {
+  const parsed = parseSafeHttpUrl(rawUrl);
+  if (!parsed || parsed.protocol !== 'https:') return null;
   return parsed.toString();
 }
 

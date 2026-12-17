@@ -531,5 +531,102 @@ describe('Phase 3 Music Discovery Engine', () => {
       registry.enable('archive');
       assert.equal(registry.isEnabled('archive'), true);
     });
+
+    it('filters unrelated results and ranks exact original studio tracks above covers and remixes', async () => {
+      const unrelatedArchive = normalizeTrack({
+        providerId: 'archive',
+        providerTrackId: 'ar-unrelated',
+        title: 'Roadkill Compilation',
+        artist: 'Various Artists',
+        duration: 300,
+        playbackType: 'direct-audio',
+        availability: 'available',
+      });
+
+      const pronunciationClip = normalizeTrack({
+        providerId: 'wikimedia',
+        providerTrackId: 'wm-pron',
+        title: 'En-au-shape up',
+        artist: 'Speaker',
+        duration: 2,
+        playbackType: 'direct-audio',
+        availability: 'available',
+      });
+
+      const kidzCover = normalizeTrack({
+        providerId: 'itunes',
+        providerTrackId: 'it-kidz',
+        title: 'Shape of You',
+        artist: 'KIDZ BOP Kids',
+        album: 'KIDZ BOP 2021',
+        duration: 215,
+        artworkUrl: 'https://is1-ssl.mzstatic.com/image/kidz.jpg',
+        playbackType: 'direct-audio',
+        availability: 'available',
+      });
+
+      const remixTrack = normalizeTrack({
+        providerId: 'audius',
+        providerTrackId: 'au-remix',
+        title: 'Shape of You (Club Remix)',
+        artist: 'DJ Sample',
+        duration: 210,
+        artworkUrl: 'https://audius.co/art.jpg',
+        playbackType: 'direct-audio',
+        availability: 'available',
+      });
+
+      const exactOriginal = normalizeTrack({
+        providerId: 'itunes',
+        providerTrackId: 'it-exact',
+        title: 'Shape of You',
+        artist: 'Ed Sheeran',
+        album: '÷ (Deluxe)',
+        duration: 234,
+        releaseDate: '2017-01-06',
+        genre: 'Pop',
+        artworkUrl: 'https://is1-ssl.mzstatic.com/image/600x600bb.jpg',
+        playbackType: 'direct-audio',
+        availability: 'available',
+        metadata: {
+          directAudioUrl: 'https://audio-ssl.itunes.apple.com/itunes-assets/shape.m4a',
+        },
+      });
+
+      const registry = new MusicRegistry();
+      registry.register(
+        createStubProvider('archive', {
+          tracks: [unrelatedArchive, pronunciationClip, remixTrack],
+        }),
+      );
+      registry.register(
+        createStubProvider('jamendo', {
+          tracks: [kidzCover, exactOriginal],
+        }),
+      );
+
+      const engine = new MusicEngine(registry);
+      const response = await engine.search({
+        query: 'shape of you',
+        types: ['track'],
+        sort: 'relevance',
+      });
+
+      assert.equal(response.tracks[0].title, 'Shape of You');
+      assert.equal(response.tracks[0].artist, 'Ed Sheeran');
+      assert.equal(
+        response.tracks.some((t) => t.title === 'Roadkill Compilation'),
+        false,
+      );
+      assert.equal(
+        response.tracks.some((t) => t.title === 'En-au-shape up'),
+        false,
+      );
+      assert.ok(
+        response.tracks.findIndex((t) => t.artist === 'Ed Sheeran') <
+          response.tracks.findIndex((t) => t.artist === 'KIDZ BOP Kids'),
+      );
+    });
   });
 });
+

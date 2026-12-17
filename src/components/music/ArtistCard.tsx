@@ -1,12 +1,13 @@
 import { Pause, Play } from 'lucide-react';
 import {
   type Artist,
-  formatCompactNumber,
-  getTracksByArtist,
   useNavigationStore,
   usePlayerStore,
   usePreferencesStore,
 } from '../../core';
+import { extractChartPlayableTracks } from '../../services/music/charts/catalogLookup';
+import { getCachedLatestCharts } from '../../services/music/charts/useLatestCharts';
+import { usePersonalizationStore } from '../../services/personalization/personalizationStore';
 import { Artwork } from '../ui/Artwork';
 
 interface ArtistCardProps {
@@ -33,9 +34,13 @@ export function ArtistCard({ artist }: ArtistCardProps) {
       togglePlayPause();
       return;
     }
-    const artistTracks = getTracksByArtist(artist.id);
+    const discovered = usePersonalizationStore.getState().discoveredTracks;
+    const pool = [...discovered, ...extractChartPlayableTracks(getCachedLatestCharts())];
+    const artistTracks = pool.filter((t) => t.artistId === artist.id);
     if (artistTracks.length > 0) {
       playQueue(artistTracks, 0, { contextLabel: artist.name });
+    } else {
+      openArtist(artist.id);
     }
   };
 
@@ -83,7 +88,7 @@ export function ArtistCard({ artist }: ArtistCardProps) {
         {artist.name}
       </p>
       <p className="mt-0.5 w-full truncate text-[12px] text-[var(--text-muted)]">
-        {artist.genre} · {formatCompactNumber(artist.monthlyListeners)} listeners
+        {artist.genre}
       </p>
     </div>
   );

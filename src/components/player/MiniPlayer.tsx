@@ -85,9 +85,11 @@ export function MiniPlayer() {
   const playerContainerClass =
     uiDesign === 'liquid-glass'
       ? 'fixed bottom-16 left-0 right-0 z-30 md:static md:bottom-auto md:mx-3 md:mb-3 md:rounded-[24px] md:border md:border-[var(--specular-border)] md:shadow-2xl md:shadow-black/35 border-t border-[var(--border-subtle)] bg-[var(--bg-player)] backdrop-blur-xl'
-      : uiDesign === 'editorial-vinyl'
-        ? 'fixed bottom-16 left-0 right-0 z-30 md:static md:bottom-auto border-t border-[var(--border-strong)] bg-[var(--bg-canvas)]/95 backdrop-blur-md'
-        : 'fixed bottom-16 left-0 right-0 z-30 md:static md:bottom-auto border-t border-[var(--border-subtle)] bg-[var(--bg-player)] backdrop-blur-md';
+      : uiDesign === 'aether' || uiDesign === 'lucidbloom'
+        ? 'fixed bottom-16 left-0 right-0 z-30 md:static md:bottom-auto border-t border-[var(--border-subtle)] bg-[var(--bg-player)] backdrop-blur-xl'
+        : uiDesign === 'editorial-vinyl' || uiDesign === 'cairn'
+          ? 'fixed bottom-16 left-0 right-0 z-30 md:static md:bottom-auto border-t border-[var(--border-strong)] bg-[var(--bg-canvas)]/95 backdrop-blur-md'
+          : 'fixed bottom-16 left-0 right-0 z-30 md:static md:bottom-auto border-t border-[var(--border-subtle)] bg-[var(--bg-player)] backdrop-blur-md';
 
   return (
     <section

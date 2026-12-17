@@ -11,18 +11,17 @@ import {
   Upload,
 } from 'lucide-react';
 import {
-  CURATED_PLAYLISTS,
-  MOCK_TRACKS,
   type Playlist,
   useLibraryStore,
   useNavigationStore,
   usePlayerStore,
 } from '../core';
-import { PlaylistCard } from '../components/music/PlaylistCard';
 import { PlaylistModal } from '../components/music/PlaylistModal';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { EmptyState } from '../components/ui/EmptyState';
 import { SectionHeader } from '../components/ui/SectionHeader';
+import { extractChartPlayableTracks } from '../services/music/charts/catalogLookup';
+import { useLatestCharts } from '../services/music/charts/useLatestCharts';
 import { useAuthStore } from '../features/authentication/authStore';
 import {
   usePersonalizationStore,
@@ -55,6 +54,12 @@ export function PlaylistsScreen({ onCreatePlaylist }: PlaylistsScreenProps) {
   const discoveredTracks = usePersonalizationStore((s) => s.discoveredTracks);
   const addSmartPlaylist = usePersonalizationStore((s) => s.addSmartPlaylist);
   const deleteSmartPlaylist = usePersonalizationStore((s) => s.deleteSmartPlaylist);
+  const { data: latestCharts } = useLatestCharts();
+
+  const liveChartTracks = useMemo(
+    () => extractChartPlayableTracks(latestCharts),
+    [latestCharts],
+  );
 
   const [editingPlaylist, setEditingPlaylist] = useState<Playlist | null>(null);
   const [deletingPlaylist, setDeletingPlaylist] = useState<Playlist | null>(null);
@@ -72,7 +77,7 @@ export function PlaylistsScreen({ onCreatePlaylist }: PlaylistsScreenProps) {
       smartPlaylists.map((def) => ({
         definition: def,
         tracks: evaluateSmartPlaylist(def, {
-          catalogTracks: MOCK_TRACKS,
+          catalogTracks: liveChartTracks,
           discoveredTracks,
           favoriteTrackIds,
           recentlyPlayedTrackIds,
@@ -81,6 +86,7 @@ export function PlaylistsScreen({ onCreatePlaylist }: PlaylistsScreenProps) {
       })),
     [
       smartPlaylists,
+      liveChartTracks,
       discoveredTracks,
       favoriteTrackIds,
       recentlyPlayedTrackIds,
@@ -94,8 +100,8 @@ export function PlaylistsScreen({ onCreatePlaylist }: PlaylistsScreenProps) {
     try {
       const text = await file.text();
       const result = parseAndValidateImportedPlaylistJson(text, [
-        ...MOCK_TRACKS,
         ...discoveredTracks,
+        ...liveChartTracks,
       ]);
       if (!result.valid) {
         setImportNotice(`Import failed: ${result.error}`);
@@ -423,20 +429,6 @@ export function PlaylistsScreen({ onCreatePlaylist }: PlaylistsScreenProps) {
             ))}
           </div>
         )}
-      </section>
-
-      {/* Curated Editorial Playlists */}
-      <section aria-labelledby="curated-playlists-heading" className="space-y-4">
-        <SectionHeader
-          headingId="curated-playlists-heading"
-          title="Curated Playlists"
-          subtitle="Editorial mixes ready to stream"
-        />
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-          {CURATED_PLAYLISTS.map((playlist) => (
-            <PlaylistCard key={playlist.id} playlist={playlist} />
-          ))}
-        </div>
       </section>
 
       <PlaylistModal

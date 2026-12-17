@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   THEME_PALETTES,
+  UI_DESIGNS,
   useLibraryStore,
   useNavigationStore,
   usePreferencesStore,
@@ -94,16 +95,22 @@ export default function App() {
   useEffect(() => {
     const root = document.documentElement;
     const palette = THEME_PALETTES[theme];
+    const designDef = UI_DESIGNS[uiDesign];
+    const effectiveIsDark = designDef.isDark ?? palette.isDark;
+    const effectiveThemeColor = designDef.usesCuratedPalette
+      ? designDef.swatches[0]
+      : palette.canvas;
+
     root.setAttribute('data-theme', theme);
     root.setAttribute('data-design', uiDesign);
-    if (palette.isDark) {
+    if (effectiveIsDark) {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
     }
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', palette.canvas);
+      metaTheme.setAttribute('content', effectiveThemeColor);
     }
   }, [theme, uiDesign]);
 
@@ -154,9 +161,24 @@ export default function App() {
               id="main-content"
               ref={mainScrollRef}
               tabIndex={-1}
-              className="flex-1 overflow-y-auto app-ambient pb-[148px] md:pb-10 focus:outline-none"
+              className="relative flex-1 overflow-y-auto app-ambient app-grid-stage pb-[148px] md:pb-10 focus:outline-none"
             >
-              <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-10 lg:py-8">
+              {/* Cosmic liquid gradient blobs (rendered exclusively in Lucidbloom mode) */}
+              <div className="lucidbloom-blobs" aria-hidden="true">
+                <div
+                  className={`${reducedMotion ? '' : 'animate-blob '}absolute -top-24 -left-20 h-96 w-96 rounded-full bg-fuchsia-600/25 blur-3xl`}
+                />
+                <div
+                  className={`${reducedMotion ? '' : 'animate-blob '}absolute top-1/3 -right-24 h-[26rem] w-[26rem] rounded-full bg-cyan-500/20 blur-3xl`}
+                  style={{ animationDelay: '-3s' }}
+                />
+                <div
+                  className={`${reducedMotion ? '' : 'animate-blob '}absolute -bottom-24 left-1/3 h-96 w-96 rounded-full bg-amber-500/15 blur-3xl`}
+                  style={{ animationDelay: '-6s' }}
+                />
+              </div>
+
+              <div className="relative z-10 mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-10 lg:py-8">
                 <ErrorBoundary
                   key={currentView.name}
                   scopeLabel={`${currentView.name} screen`}

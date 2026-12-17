@@ -1,11 +1,13 @@
 import { Pause, Play } from 'lucide-react';
 import {
   type Album,
-  getTracksByAlbum,
   useNavigationStore,
   usePlayerStore,
   usePreferencesStore,
 } from '../../core';
+import { extractChartPlayableTracks } from '../../services/music/charts/catalogLookup';
+import { getCachedLatestCharts } from '../../services/music/charts/useLatestCharts';
+import { usePersonalizationStore } from '../../services/personalization/personalizationStore';
 import { Artwork } from '../ui/Artwork';
 
 interface AlbumCardProps {
@@ -33,9 +35,13 @@ export function AlbumCard({ album }: AlbumCardProps) {
       togglePlayPause();
       return;
     }
-    const albumTracks = getTracksByAlbum(album.id);
+    const discovered = usePersonalizationStore.getState().discoveredTracks;
+    const pool = [...discovered, ...extractChartPlayableTracks(getCachedLatestCharts())];
+    const albumTracks = pool.filter((t) => t.albumId === album.id);
     if (albumTracks.length > 0) {
       playQueue(albumTracks, 0, { contextLabel: album.title });
+    } else {
+      openAlbum(album.id);
     }
   };
 

@@ -140,8 +140,9 @@ export function ExpandedPlayer() {
   const isBusy = status === 'loading' || status === 'buffering';
   const isLocalTrack = currentTrack.providerId === 'placeholder';
 
-  const isVinylActive = uiDesign === 'editorial-vinyl';
-  const isGlassActive = uiDesign === 'liquid-glass';
+  const isVinylActive = uiDesign === 'editorial-vinyl' || uiDesign === 'cairn';
+  const isGlassActive =
+    uiDesign === 'liquid-glass' || uiDesign === 'aether' || uiDesign === 'lucidbloom';
   const isTurntableSpinning = isPlaying && !isBusy && !reducedMotion;
 
   return (
@@ -149,7 +150,7 @@ export function ExpandedPlayer() {
       role="dialog"
       aria-modal="true"
       aria-label="Expanded music player"
-      className="fixed inset-0 z-50 flex flex-col bg-[var(--bg-canvas)] app-ambient overflow-y-auto"
+      className="fixed inset-0 z-50 flex flex-col bg-[var(--bg-canvas)] app-ambient app-grid-stage overflow-y-auto"
     >
       {/* Liquid Glass ambient blurred artwork backdrop */}
       {isGlassActive && currentTrack.artworkUrl && (
@@ -496,7 +497,7 @@ export function ExpandedPlayer() {
                   onClick={togglePlayPause}
                   disabled={!capabilities.canPlayPause}
                   aria-label={isPlaying ? 'Pause' : 'Play'}
-                  className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-ink)] transition-transform hover:bg-[var(--accent-hover)] active:scale-95 disabled:opacity-40 disabled:pointer-events-none"
+                  className="design-btn-primary flex h-14 w-14 items-center justify-center rounded-full active:scale-95 disabled:opacity-40 disabled:pointer-events-none"
                 >
                   {isBusy ? (
                     <Loader2 className="h-6 w-6 animate-spin" />

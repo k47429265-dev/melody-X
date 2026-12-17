@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import { getTrackById } from '../data/mockCatalog';
 import type { Playlist } from '../types/music';
 import { getStorageAdapter } from './storage';
 import {
@@ -16,6 +15,7 @@ import {
   syncPlaylistUpdate,
 } from '../../features/favorites/libraryCloudBridge';
 import { generatePlaylistUuid } from '../../features/playlists/playlistSync';
+import { usePersonalizationStore } from '../../services/personalization/personalizationStore';
 import type {
   LocalLibraryData,
   MergedLibraryData,
@@ -25,6 +25,7 @@ import type { RecordedPlaybackEvent } from '../../services/stats/ListeningStatsE
 import { validateSafeAvatarUrl } from '../../services/supabase/auth';
 
 const LIBRARY_STORAGE_KEY = 'unified_music_library_v2';
+const LEGACY_SEED_CLEANUP_KEY = 'unified_music_seed_removed_v1';
 const GUEST_BACKUP_STORAGE_KEY = 'unified_music_guest_library_backup_v1';
 
 interface PersistedLibrary {
@@ -38,82 +39,96 @@ interface PersistedLibrary {
   userPlaylists: Playlist[];
 }
 
-const DEFAULT_HISTORY: ListeningHistoryEntry[] = [
-  {
-    id: 'hist-seed-1',
-    trackId: 'trk-01',
-    providerId: 'placeholder',
-    providerTrackId: 'trk-01',
-    playedAt: '2026-12-14T20:15:00.000Z',
-    durationPlayed: 182,
-    title: 'Violet Horizon',
-    artist: 'Soren Vale',
-    album: 'Violet Horizon',
-  },
-  {
-    id: 'hist-seed-2',
-    trackId: 'trk-04',
-    providerId: 'placeholder',
-    providerTrackId: 'trk-04',
-    playedAt: '2026-12-14T19:42:00.000Z',
-    durationPlayed: 194,
-    title: 'Static Bloom',
-    artist: 'Soren Vale',
-    album: 'Violet Horizon',
-  },
-  {
-    id: 'hist-seed-3',
-    trackId: 'trk-10',
-    providerId: 'placeholder',
-    providerTrackId: 'trk-10',
-    playedAt: '2026-12-14T18:10:00.000Z',
-    durationPlayed: 215,
-    title: 'Analog Rain',
-    artist: 'Mira Chen',
-    album: 'Analog Rain',
-  },
-];
+const DEFAULT_HISTORY: ListeningHistoryEntry[] = [];
 
 const DEFAULT_LIBRARY: PersistedLibrary = {
-  favoriteTrackIds: ['trk-01', 'trk-04', 'trk-10', 'trk-07'],
-  savedAlbumIds: ['alb-violet-horizon', 'alb-velvet-nocturne'],
-  followedArtistIds: ['art-soren-vale', 'art-mira-chen', 'art-miles-harbor'],
-  recentlyPlayedTrackIds: ['trk-01', 'trk-04', 'trk-10', 'trk-07', 'trk-13', 'trk-17'],
+  favoriteTrackIds: [],
+  savedAlbumIds: [],
+  followedArtistIds: [],
+  recentlyPlayedTrackIds: [],
   listeningHistory: DEFAULT_HISTORY,
   playbackEvents: [],
-  recentSearches: ['Soren Vale', 'Late Night Jazz', 'Violet Horizon'],
-  userPlaylists: [
-    {
-      id: 'user-pl-late-study',
-      name: 'Late Studio Focus',
-      description: 'Personal mix of ambient textures, rain lo-fi, and quiet piano.',
-      ownerMode: 'guest',
-      artworkUrl: '/src/assets/images/cover_analog_rain_1797309643079.jpg',
-      isPublic: false,
-      cloudSyncState: 'local',
-      trackIds: ['trk-10', 'trk-13', 'trk-23', 'trk-26'],
-      createdAt: '2026-12-01T10:00:00.000Z',
-      updatedAt: '2026-12-10T18:30:00.000Z',
-    },
-  ],
+  recentSearches: [],
+  userPlaylists: [],
 };
 
-function parseLibraryJson(raw: string | null): PersistedLibrary {
+const LEGACY_SEED_TRACK_ID_PATTERN = /^trk-\d{2}$/;
+const LEGACY_SEED_ALBUM_IDS = new Set(['alb-violet-horizon', 'alb-velvet-nocturne']);
+const LEGACY_SEED_ARTIST_IDS = new Set(['art-soren-vale', 'art-mira-chen', 'art-miles-harbor']);
+const LEGACY_SEED_HISTORY_IDS = new Set(['hist-seed-1', 'hist-seed-2', 'hist-seed-3']);
+const LEGACY_SEED_SEARCHES = new Set(['Soren Vale', 'Late Night Jazz', 'Violet Horizon']);
+
+function findDiscoveredTrackById(trackId: string) {
+  return usePersonalizationStore
+    .getState()
+    .discoveredTracks.find((t) => t.id === trackId || t.canonicalId === trackId);
+}
+
+function stripLegacySeedData(lib: PersistedLibrary): PersistedLibrary {
+  return {
+    favoriteTrackIds: lib.favoriteTrackIds.filter((id) => !LEGACY_SEED_TRACK_ID_PATTERN.test(id)),
+    savedAlbumIds: lib.savedAlbumIds.filter((id) => !LEGACY_SEED_ALBUM_IDS.has(id)),
+    followedArtistIds: lib.followedArtistIds.filter((id) => !LEGACY_SEED_ARTIST_IDS.has(id)),
+    recentlyPlayedTrackIds: lib.recentlyPlayedTrackIds.filter(
+      (id) => !LEGACY_SEED_TRACK_ID_PATTERN.test(id),
+    ),
+    listeningHistory: lib.listeningHistory.filter(
+      (entry) =>
+        !LEGACY_SEED_HISTORY_IDS.has(entry.id) &&
+        entry.providerId !== 'placeholder' &&
+        !LEGACY_SEED_TRACK_ID_PATTERN.test(entry.trackId),
+    ),
+    playbackEvents: lib.playbackEvents.filter(
+      (ev) => !LEGACY_SEED_TRACK_ID_PATTERN.test(ev.trackId),
+    ),
+    recentSearches: lib.recentSearches.filter((q) => !LEGACY_SEED_SEARCHES.has(q)),
+    userPlaylists: lib.userPlaylists
+      .filter((pl) => pl.id !== 'user-pl-late-study')
+      .map((pl) => ({
+        ...pl,
+        trackIds: pl.trackIds.filter((id) => !LEGACY_SEED_TRACK_ID_PATTERN.test(id)),
+      })),
+  };
+}
+
+function dedupeStringIds(ids: readonly unknown[]): string[] {
+  return Array.from(
+    new Set(ids.filter((id): id is string => typeof id === 'string' && id.length > 0)),
+  );
+}
+
+function sanitizePlaylists(playlists: readonly unknown[]): Playlist[] {
+  const seenPlaylistIds = new Set<string>();
+  const result: Playlist[] = [];
+  for (const item of playlists) {
+    if (!item || typeof item !== 'object') continue;
+    const pl = item as Playlist;
+    if (typeof pl.id !== 'string' || !pl.id || seenPlaylistIds.has(pl.id)) continue;
+    seenPlaylistIds.add(pl.id);
+    result.push({
+      ...pl,
+      trackIds: Array.isArray(pl.trackIds) ? dedupeStringIds(pl.trackIds) : [],
+    });
+  }
+  return result;
+}
+
+export function parseLibraryJson(raw: string | null): PersistedLibrary {
   if (!raw) return DEFAULT_LIBRARY;
   try {
     const parsed = JSON.parse(raw) as Partial<PersistedLibrary>;
     return {
       favoriteTrackIds: Array.isArray(parsed.favoriteTrackIds)
-        ? parsed.favoriteTrackIds
+        ? dedupeStringIds(parsed.favoriteTrackIds)
         : DEFAULT_LIBRARY.favoriteTrackIds,
       savedAlbumIds: Array.isArray(parsed.savedAlbumIds)
-        ? parsed.savedAlbumIds
+        ? dedupeStringIds(parsed.savedAlbumIds)
         : DEFAULT_LIBRARY.savedAlbumIds,
       followedArtistIds: Array.isArray(parsed.followedArtistIds)
-        ? parsed.followedArtistIds
+        ? dedupeStringIds(parsed.followedArtistIds)
         : DEFAULT_LIBRARY.followedArtistIds,
       recentlyPlayedTrackIds: Array.isArray(parsed.recentlyPlayedTrackIds)
-        ? parsed.recentlyPlayedTrackIds
+        ? dedupeStringIds(parsed.recentlyPlayedTrackIds)
         : DEFAULT_LIBRARY.recentlyPlayedTrackIds,
       listeningHistory: Array.isArray(parsed.listeningHistory)
         ? parsed.listeningHistory
@@ -122,10 +137,10 @@ function parseLibraryJson(raw: string | null): PersistedLibrary {
         ? parsed.playbackEvents
         : DEFAULT_LIBRARY.playbackEvents,
       recentSearches: Array.isArray(parsed.recentSearches)
-        ? parsed.recentSearches
+        ? dedupeStringIds(parsed.recentSearches)
         : DEFAULT_LIBRARY.recentSearches,
       userPlaylists: Array.isArray(parsed.userPlaylists)
-        ? parsed.userPlaylists
+        ? sanitizePlaylists(parsed.userPlaylists)
         : DEFAULT_LIBRARY.userPlaylists,
     };
   } catch {
@@ -134,7 +149,15 @@ function parseLibraryJson(raw: string | null): PersistedLibrary {
 }
 
 function loadPersistedLibrary(): PersistedLibrary {
-  return parseLibraryJson(getStorageAdapter().getItem(LIBRARY_STORAGE_KEY));
+  const storage = getStorageAdapter();
+  const parsed = parseLibraryJson(storage.getItem(LIBRARY_STORAGE_KEY));
+  if (!storage.getItem(LEGACY_SEED_CLEANUP_KEY)) {
+    const cleaned = stripLegacySeedData(parsed);
+    storage.setItem(LIBRARY_STORAGE_KEY, JSON.stringify(cleaned));
+    storage.setItem(LEGACY_SEED_CLEANUP_KEY, '1');
+    return cleaned;
+  }
+  return parsed;
 }
 
 function persistLibrary(state: PersistedLibrary): void {
@@ -207,7 +230,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const exists = previous.includes(trackId);
     const favoriteTrackIds = exists
       ? previous.filter((id) => id !== trackId)
-      : [trackId, ...previous];
+      : dedupeStringIds([trackId, ...previous]);
 
     set((state) => {
       const next = { ...state, favoriteTrackIds };
@@ -235,7 +258,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const exists = previous.includes(albumId);
     const savedAlbumIds = exists
       ? previous.filter((id) => id !== albumId)
-      : [albumId, ...previous];
+      : dedupeStringIds([albumId, ...previous]);
 
     set((state) => {
       const next = { ...state, savedAlbumIds };
@@ -263,7 +286,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const exists = previous.includes(artistId);
     const followedArtistIds = exists
       ? previous.filter((id) => id !== artistId)
-      : [artistId, ...previous];
+      : dedupeStringIds([artistId, ...previous]);
 
     set((state) => {
       const next = { ...state, followedArtistIds };
@@ -286,10 +309,10 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   recordPlayedTrack: (trackId) => {
     set((state) => {
-      const recentlyPlayedTrackIds = [
+      const recentlyPlayedTrackIds = dedupeStringIds([
         trackId,
         ...state.recentlyPlayedTrackIds.filter((id) => id !== trackId),
-      ].slice(0, 20);
+      ]).slice(0, 20);
       const next = { ...state, recentlyPlayedTrackIds };
       persistLibrary(extractPersisted(next));
       return { recentlyPlayedTrackIds };
@@ -299,10 +322,10 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   recordListeningEntry: (entry) => {
     set((state) => {
       const listeningHistory = [entry, ...state.listeningHistory].slice(0, 100);
-      const recentlyPlayedTrackIds = [
+      const recentlyPlayedTrackIds = dedupeStringIds([
         entry.trackId,
         ...state.recentlyPlayedTrackIds.filter((id) => id !== entry.trackId),
-      ].slice(0, 20);
+      ]).slice(0, 20);
       const next = { ...state, listeningHistory, recentlyPlayedTrackIds };
       persistLibrary(extractPersisted(next));
       return { listeningHistory, recentlyPlayedTrackIds };
@@ -391,7 +414,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const isSignedIn = Boolean(getActiveCloudUserId());
     const now = new Date().toISOString();
     const dedupedTracks = Array.from(new Set(initialTrackIds));
-    const firstTrack = dedupedTracks[0] ? getTrackById(dedupedTracks[0]) : undefined;
+    const firstTrack = dedupedTracks[0] ? findDiscoveredTrackById(dedupedTracks[0]) : undefined;
     const previousPlaylists = get().userPlaylists;
 
     const newPlaylist: Playlist = {
@@ -587,13 +610,13 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     if (!target || target.trackIds.includes(trackId)) return;
 
     const now = new Date().toISOString();
-    const track = getTrackById(trackId);
+    const track = findDiscoveredTrackById(trackId);
     const nextPosition = target.trackIds.length;
 
     set((state) => {
       const userPlaylists = state.userPlaylists.map((pl) => {
         if (pl.id !== playlistId) return pl;
-        const nextTracks = [...pl.trackIds, trackId];
+        const nextTracks = dedupeStringIds([...pl.trackIds, trackId]);
         return {
           ...pl,
           trackIds: nextTracks,
@@ -632,7 +655,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       const userPlaylists = state.userPlaylists.map((pl) => {
         if (pl.id !== playlistId) return pl;
         const nextTracks = pl.trackIds.filter((id) => id !== trackId);
-        const firstTrack = nextTracks[0] ? getTrackById(nextTracks[0]) : undefined;
+        const firstTrack = nextTracks[0] ? findDiscoveredTrackById(nextTracks[0]) : undefined;
         return {
           ...pl,
           trackIds: nextTracks,
@@ -674,7 +697,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     set((state) => {
       const userPlaylists = state.userPlaylists.map((pl) => {
         if (pl.id !== playlistId) return pl;
-        const firstTrack = remainingTracks[0] ? getTrackById(remainingTracks[0]) : undefined;
+        const firstTrack = remainingTracks[0] ? findDiscoveredTrackById(remainingTracks[0]) : undefined;
         return {
           ...pl,
           trackIds: remainingTracks,
@@ -722,7 +745,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const [moved] = reordered.splice(fromIndex, 1);
     reordered.splice(toIndex, 0, moved);
     const now = new Date().toISOString();
-    const firstTrack = reordered[0] ? getTrackById(reordered[0]) : undefined;
+    const firstTrack = reordered[0] ? findDiscoveredTrackById(reordered[0]) : undefined;
 
     set((state) => {
       const userPlaylists = state.userPlaylists.map((pl) =>
@@ -775,24 +798,30 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   hydrateFromCloud: (merged) => {
+    const favoriteTrackIds = dedupeStringIds(merged.favoriteTrackIds);
+    const savedAlbumIds = dedupeStringIds(merged.savedAlbumIds);
+    const followedArtistIds = dedupeStringIds(merged.followedArtistIds);
+    const userPlaylists = sanitizePlaylists(merged.userPlaylists);
+    const recentlyPlayedTrackIds = dedupeStringIds(merged.recentlyPlayedTrackIds);
+
     set((state) => {
       const next: LibraryState = {
         ...state,
-        favoriteTrackIds: merged.favoriteTrackIds,
-        savedAlbumIds: merged.savedAlbumIds,
-        followedArtistIds: merged.followedArtistIds,
-        userPlaylists: merged.userPlaylists,
+        favoriteTrackIds,
+        savedAlbumIds,
+        followedArtistIds,
+        userPlaylists,
         listeningHistory: merged.listeningHistory,
-        recentlyPlayedTrackIds: merged.recentlyPlayedTrackIds,
+        recentlyPlayedTrackIds,
       };
       persistLibrary(extractPersisted(next));
       return {
-        favoriteTrackIds: merged.favoriteTrackIds,
-        savedAlbumIds: merged.savedAlbumIds,
-        followedArtistIds: merged.followedArtistIds,
-        userPlaylists: merged.userPlaylists,
+        favoriteTrackIds,
+        savedAlbumIds,
+        followedArtistIds,
+        userPlaylists,
         listeningHistory: merged.listeningHistory,
-        recentlyPlayedTrackIds: merged.recentlyPlayedTrackIds,
+        recentlyPlayedTrackIds,
       };
     });
   },

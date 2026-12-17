@@ -7,16 +7,51 @@ import type { UserPreferencesRow } from '../../services/supabase/types';
 export type LayoutDensity = 'comfortable' | 'compact';
 
 const STORAGE_KEY = 'unified_music_guest_prefs_v2';
+const FREE_SOURCES_MIGRATED_KEY = 'unified_music_free_sources_migrated_v2';
+
+const FREE_ZERO_KEY_PROVIDERS: readonly string[] = [
+  'itunes',
+  'audius',
+  'openverse',
+  'wikimedia',
+  'ccmixter',
+  'radiobrowser',
+];
 
 export const DEFAULT_PREFERRED_PROVIDERS: readonly string[] = [
   'internet-archive',
   'audius',
   'openverse',
   'wikimedia',
+  'ccmixter',
+  'itunes',
+  'radiobrowser',
   'jamendo',
   'youtube',
   'soundcloud',
 ];
+
+function mergeFreeDiscoveryProviders(existing: readonly string[]): {
+  providers: string[];
+  changed: boolean;
+} {
+  const storage = getStorageAdapter();
+  const alreadyMigrated = storage.getItem(FREE_SOURCES_MIGRATED_KEY) === '1';
+  if (alreadyMigrated) {
+    return { providers: [...existing], changed: false };
+  }
+
+  const next = [...existing];
+  let changed = false;
+  for (const id of FREE_ZERO_KEY_PROVIDERS) {
+    if (!next.includes(id)) {
+      next.push(id);
+      changed = true;
+    }
+  }
+  storage.setItem(FREE_SOURCES_MIGRATED_KEY, '1');
+  return { providers: next, changed };
+}
 
 interface PersistedPreferences {
   theme: AppTheme;
@@ -33,7 +68,7 @@ interface PersistedPreferences {
 
 const DEFAULT_PREFS: PersistedPreferences = {
   theme: 'dark-violet',
-  uiDesign: 'studio-stage',
+  uiDesign: 'penumbra',
   density: 'comfortable',
   reducedMotion: false,
   crossfadeSec: 4,
@@ -60,13 +95,29 @@ function readInitialPreferences(): PersistedPreferences {
       parsed.theme === 'dark-obsidian' || parsed.theme === 'light' || parsed.theme === 'dark-violet'
         ? parsed.theme
         : DEFAULT_PREFS.theme;
+    const validUiDesigns: readonly UiDesignMode[] = [
+      'penumbra',
+      'marque',
+      'cairn',
+      'aether',
+      'lucidbloom',
+      'cirrus',
+      'studio-stage',
+      'editorial-vinyl',
+      'liquid-glass',
+    ];
     const validUiDesign: UiDesignMode =
-      parsed.uiDesign === 'studio-stage' ||
-      parsed.uiDesign === 'editorial-vinyl' ||
-      parsed.uiDesign === 'liquid-glass'
+      parsed.uiDesign && validUiDesigns.includes(parsed.uiDesign)
         ? parsed.uiDesign
         : DEFAULT_PREFS.uiDesign;
-    return {
+
+    const rawProviders =
+      Array.isArray(parsed.preferredProviders) && parsed.preferredProviders.length > 0
+        ? parsed.preferredProviders.filter((item): item is string => typeof item === 'string')
+        : [...DEFAULT_PREFERRED_PROVIDERS];
+    const mergedProviders = mergeFreeDiscoveryProviders(rawProviders);
+
+    const hydrated: PersistedPreferences = {
       theme: validTheme,
       uiDesign: validUiDesign,
       density: parsed.density === 'compact' ? 'compact' : 'comfortable',
@@ -93,11 +144,12 @@ function readInitialPreferences(): PersistedPreferences {
         parsed.defaultVolume <= 1
           ? parsed.defaultVolume
           : DEFAULT_PREFS.defaultVolume,
-      preferredProviders:
-        Array.isArray(parsed.preferredProviders) && parsed.preferredProviders.length > 0
-          ? parsed.preferredProviders.filter((item): item is string => typeof item === 'string')
-          : [...DEFAULT_PREFERRED_PROVIDERS],
+      preferredProviders: mergedProviders.providers,
     };
+    if (mergedProviders.changed) {
+      savePreferences(hydrated);
+    }
+    return hydrated;
   } catch {
     return DEFAULT_PREFS;
   }
@@ -250,10 +302,16 @@ export const usePreferencesStore = create<PreferencesState>((set) => ({
         row.theme === 'dark-obsidian' || row.theme === 'light' || row.theme === 'dark-violet'
           ? row.theme
           : state.theme;
-      const preferredProviders =
+      const rawCloudProviders =
         Array.isArray(row.preferred_providers) && row.preferred_providers.length > 0
           ? row.preferred_providers
           : state.preferredProviders;
+      const hasAnyZeroKeyDiscovery = rawCloudProviders.some(
+        (id) => id === 'itunes' || id === 'audius' || id === 'ccmixter',
+      );
+      const preferredProviders = hasAnyZeroKeyDiscovery
+        ? rawCloudProviders
+        : Array.from(new Set([...rawCloudProviders, ...FREE_ZERO_KEY_PROVIDERS]));
       const defaultVolume =
         typeof row.default_volume === 'number' &&
         row.default_volume >= 0 &&

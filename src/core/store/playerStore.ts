@@ -1,6 +1,5 @@
 import { create } from 'zustand';
-import { MOCK_TRACKS } from '../data/mockCatalog';
-import type { RepeatMode, Track } from '../types/music';
+import type { RepeatMode } from '../types/music';
 import { listeningHistoryTracker } from '../../features/history/listeningTracker';
 import { getActiveCloudUserId } from '../../features/favorites/libraryCloudBridge';
 import {
@@ -25,7 +24,7 @@ import { webAudioEqualizer } from '../../services/playback/WebAudioEqualizer';
 import { upsertPlaybackSessionToCloud } from '../../services/supabase/personalizationDb';
 
 const controllerInstance: PlaybackControllerInstance = createPlaybackController({
-  initialQueue: MOCK_TRACKS.slice(0, 8),
+  initialQueue: [],
 });
 
 // Synchronize persisted Web Audio equalizer settings immediately and on updates
@@ -215,9 +214,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
         void controllerInstance.manager.selectQueueIndex(index, autoPlay);
         return;
       }
-      const fromCatalog: Track | undefined = MOCK_TRACKS.find((t) => t.id === trackId);
-      if (fromCatalog) {
-        void controllerInstance.manager.playTrack(fromCatalog, MOCK_TRACKS, fromCatalog.album);
+      const discovered = usePersonalizationStore.getState().discoveredTracks;
+      const fromDiscovered = discovered.find((t) => t.id === trackId);
+      if (fromDiscovered) {
+        void controllerInstance.manager.playTrack(
+          fromDiscovered,
+          discovered,
+          fromDiscovered.album || 'Discovered',
+        );
       }
     },
 

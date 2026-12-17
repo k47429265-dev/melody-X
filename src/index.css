@@ -1,7 +1,7 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Default Theme: Charcoal Violet (Phase 2 Primary Visual Identity) */
+/* Default Theme: Charcoal Violet (Base palette for Classic Stage Modes) */
 :root,
 [data-theme='dark-violet'] {
   --bg-canvas: #0A0A0E;
@@ -12,6 +12,7 @@
   --bg-surface-hover: #212130;
   --border-subtle: #222230;
   --border-strong: #34344A;
+  --border-width: 1px;
   --text-primary: #F4F4F8;
   --text-secondary: #A8A8BC;
   --text-muted: #72728A;
@@ -21,6 +22,8 @@
   --accent-text: #A78BFA;
   --accent-ink: #FFFFFF;
   --ambient-glow: rgba(139, 92, 246, 0.11);
+  --hero-glow: radial-gradient(circle at 80% 20%, rgba(139, 92, 246, 0.12), transparent 55%);
+  --grid-line-color: transparent;
   --slider-track: #262636;
   --slider-fill: #8B5CF6;
   --slider-thumb: #F4F4F8;
@@ -29,6 +32,8 @@
   --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   --font-body: 'Manrope', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  --font-weight-body: 400;
+  --font-weight-heading: 600;
   --radius-card: 16px;
   --radius-control: 12px;
   --radius-art: 12px;
@@ -40,59 +45,7 @@
   --headline-tracking: -0.025em;
 }
 
-/* UI Design 1: Obsidian Studio (Precision Hi-Fi Workspace) */
-[data-design='studio-stage'] {
-  --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-  --font-body: 'Manrope', system-ui, -apple-system, sans-serif;
-  --radius-card: 16px;
-  --radius-control: 12px;
-  --radius-art: 12px;
-  --surface-card: var(--bg-surface);
-  --surface-card-elevated: var(--bg-surface-elevated);
-  --surface-blur: blur(0px);
-  --card-shadow: none;
-  --specular-border: var(--border-subtle);
-  --headline-tracking: -0.025em;
-}
-
-/* UI Design 2: Editorial Vinyl (Print Typography & Analog Deck) */
-[data-design='editorial-vinyl'] {
-  --font-display: 'Fraunces', Georgia, serif;
-  --font-body: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-  --radius-card: 8px;
-  --radius-control: 8px;
-  --radius-art: 6px;
-  --surface-card: var(--bg-surface);
-  --surface-card-elevated: var(--bg-surface-elevated);
-  --surface-blur: blur(0px);
-  --card-shadow: none;
-  --specular-border: var(--border-subtle);
-  --headline-tracking: -0.02em;
-}
-
-/* UI Design 3: Liquid Glass (Spatial Frosted Immersion) */
-[data-design='liquid-glass'] {
-  --font-display: 'Outfit', system-ui, -apple-system, sans-serif;
-  --font-body: 'Manrope', system-ui, -apple-system, sans-serif;
-  --radius-card: 22px;
-  --radius-control: 16px;
-  --radius-art: 18px;
-  --surface-card: rgba(255, 255, 255, 0.045);
-  --surface-card-elevated: rgba(255, 255, 255, 0.085);
-  --surface-blur: blur(22px);
-  --card-shadow: 0 12px 34px -12px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.09);
-  --specular-border: rgba(255, 255, 255, 0.13);
-  --headline-tracking: -0.02em;
-}
-
-[data-theme='light'][data-design='liquid-glass'] {
-  --surface-card: rgba(255, 255, 255, 0.72);
-  --surface-card-elevated: rgba(255, 255, 255, 0.9);
-  --card-shadow: 0 12px 32px -12px rgba(17, 17, 26, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  --specular-border: rgba(17, 17, 26, 0.10);
-}
-
-/* Phase 1 Classic Theme: Monochrome Obsidian & Muted Silver */
+/* Monochrome Obsidian & Muted Silver */
 [data-theme='dark-obsidian'] {
   --bg-canvas: #08090B;
   --bg-sidebar: #0B0D10;
@@ -111,6 +64,7 @@
   --accent-text: #E6E9EF;
   --accent-ink: #08090B;
   --ambient-glow: rgba(200, 208, 222, 0.065);
+  --hero-glow: radial-gradient(circle at 80% 20%, rgba(200, 208, 222, 0.08), transparent 55%);
   --slider-track: #232730;
   --slider-fill: #D8DDE6;
   --slider-thumb: #F2F4F8;
@@ -137,11 +91,330 @@
   --accent-text: #6D28D9;
   --accent-ink: #FFFFFF;
   --ambient-glow: rgba(124, 58, 237, 0.075);
+  --hero-glow: radial-gradient(circle at 80% 20%, rgba(124, 58, 237, 0.08), transparent 55%);
   --slider-track: #DCDCE8;
   --slider-fill: #7C3AED;
   --slider-thumb: #11111A;
   --scrollbar-thumb: #D0D0DF;
   --scrollbar-hover: #B4B4CA;
+}
+
+/* ==========================================================================
+   CLASSIC STAGE PRESETS (Inherit active Color Palette)
+   ========================================================================== */
+
+[data-design='studio-stage'] {
+  --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-body: 'Manrope', system-ui, -apple-system, sans-serif;
+  --font-weight-body: 400;
+  --font-weight-heading: 600;
+  --radius-card: 16px;
+  --radius-control: 12px;
+  --radius-art: 12px;
+  --surface-card: var(--bg-surface);
+  --surface-card-elevated: var(--bg-surface-elevated);
+  --surface-blur: blur(0px);
+  --card-shadow: none;
+  --specular-border: var(--border-subtle);
+  --headline-tracking: -0.025em;
+  --grid-line-color: transparent;
+}
+
+[data-design='editorial-vinyl'] {
+  --font-display: 'Fraunces', Georgia, serif;
+  --font-body: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-weight-body: 400;
+  --font-weight-heading: 600;
+  --radius-card: 8px;
+  --radius-control: 8px;
+  --radius-art: 6px;
+  --surface-card: var(--bg-surface);
+  --surface-card-elevated: var(--bg-surface-elevated);
+  --surface-blur: blur(0px);
+  --card-shadow: none;
+  --specular-border: var(--border-subtle);
+  --headline-tracking: -0.02em;
+  --grid-line-color: transparent;
+}
+
+[data-design='liquid-glass'] {
+  --font-display: 'Outfit', system-ui, -apple-system, sans-serif;
+  --font-body: 'Manrope', system-ui, -apple-system, sans-serif;
+  --font-weight-body: 400;
+  --font-weight-heading: 600;
+  --radius-card: 22px;
+  --radius-control: 16px;
+  --radius-art: 18px;
+  --surface-card: rgba(255, 255, 255, 0.045);
+  --surface-card-elevated: rgba(255, 255, 255, 0.085);
+  --surface-blur: blur(22px);
+  --card-shadow: 0 12px 34px -12px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --specular-border: rgba(255, 255, 255, 0.13);
+  --headline-tracking: -0.02em;
+  --grid-line-color: transparent;
+}
+
+[data-theme='light'][data-design='liquid-glass'] {
+  --surface-card: rgba(255, 255, 255, 0.72);
+  --surface-card-elevated: rgba(255, 255, 255, 0.9);
+  --card-shadow: 0 12px 32px -12px rgba(17, 17, 26, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --specular-border: rgba(17, 17, 26, 0.10);
+}
+
+/* ==========================================================================
+   6 CURATED DESIGN DIRECTIONS (Adapted from Design Direction Explorer)
+   ========================================================================== */
+
+/* 1. PENUMBRA — Minimal Dark */
+[data-design='penumbra'] {
+  --bg-canvas: #0d0e11;
+  --bg-sidebar: #101216;
+  --bg-player: rgba(13, 14, 17, 0.96);
+  --bg-surface: #13151a;
+  --bg-surface-elevated: #191c22;
+  --bg-surface-hover: #20242c;
+  --border-subtle: #24272f;
+  --border-strong: #363b47;
+  --border-width: 1px;
+  --text-primary: #f1f3f5;
+  --text-secondary: #9aa1ad;
+  --text-muted: #636b78;
+  --accent: #e2e8f0;
+  --accent-hover: #ffffff;
+  --accent-soft: rgba(226, 232, 240, 0.12);
+  --accent-text: #e2e8f0;
+  --accent-ink: #0d0e11;
+  --ambient-glow: rgba(148, 163, 184, 0.08);
+  --hero-glow: radial-gradient(circle at 80% 20%, rgba(148, 163, 184, 0.08), transparent 55%);
+  --grid-line-color: transparent;
+  --slider-track: #24272f;
+  --slider-fill: #e2e8f0;
+  --slider-thumb: #f1f3f5;
+  --scrollbar-thumb: #24272f;
+  --scrollbar-hover: #363b47;
+  --font-display: 'Cormorant Garamond', Georgia, serif;
+  --font-body: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-weight-body: 400;
+  --font-weight-heading: 600;
+  --radius-card: 8px;
+  --radius-control: 6px;
+  --radius-art: 6px;
+  --surface-card: var(--bg-surface);
+  --surface-card-elevated: var(--bg-surface-elevated);
+  --surface-blur: blur(0px);
+  --card-shadow: 0 1px 0 rgba(255, 255, 255, 0.03);
+  --specular-border: var(--border-subtle);
+  --headline-tracking: -0.015em;
+}
+
+/* 2. MARQUE — Violet & Lavender */
+[data-design='marque'] {
+  --bg-canvas: #0f0a1e;
+  --bg-sidebar: #130d27;
+  --bg-player: rgba(15, 10, 30, 0.94);
+  --bg-surface: #18122e;
+  --bg-surface-elevated: #231b42;
+  --bg-surface-hover: #2d2352;
+  --border-subtle: rgba(167, 139, 250, 0.22);
+  --border-strong: rgba(167, 139, 250, 0.45);
+  --border-width: 1px;
+  --text-primary: #f5f3ff;
+  --text-secondary: #c4b5fd;
+  --text-muted: #8b7ec8;
+  --accent: #a78bfa;
+  --accent-hover: #c4b5fd;
+  --accent-soft: rgba(167, 139, 250, 0.16);
+  --accent-text: #c4b5fd;
+  --accent-ink: #0f0a1e;
+  --ambient-glow: rgba(167, 139, 250, 0.18);
+  --hero-glow: radial-gradient(circle at 75% 25%, rgba(167, 139, 250, 0.22), transparent 60%);
+  --grid-line-color: transparent;
+  --slider-track: #2b224f;
+  --slider-fill: #a78bfa;
+  --slider-thumb: #f5f3ff;
+  --scrollbar-thumb: #31255c;
+  --scrollbar-hover: #493885;
+  --font-display: 'Space Grotesk', system-ui, sans-serif;
+  --font-body: 'Plus Jakarta Sans', system-ui, sans-serif;
+  --font-weight-body: 400;
+  --font-weight-heading: 700;
+  --radius-card: 14px;
+  --radius-control: 10px;
+  --radius-art: 10px;
+  --surface-card: var(--bg-surface);
+  --surface-card-elevated: var(--bg-surface-elevated);
+  --surface-blur: blur(0px);
+  --card-shadow: 0 8px 28px -8px rgba(109, 40, 217, 0.28);
+  --specular-border: var(--border-subtle);
+  --headline-tracking: -0.025em;
+}
+
+/* 3. CAIRN — Editorial Dark */
+[data-design='cairn'] {
+  --bg-canvas: #09090b;
+  --bg-sidebar: #0b0b0e;
+  --bg-player: rgba(9, 9, 11, 0.96);
+  --bg-surface: #0d0d10;
+  --bg-surface-elevated: #141418;
+  --bg-surface-hover: #1b1b21;
+  --border-subtle: #27272a;
+  --border-strong: #3f3f46;
+  --border-width: 1px;
+  --text-primary: #fafafa;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+  --accent: #34d399;
+  --accent-hover: #6ee7b7;
+  --accent-soft: rgba(52, 211, 153, 0.14);
+  --accent-text: #34d399;
+  --accent-ink: #042f2e;
+  --ambient-glow: rgba(52, 211, 153, 0.09);
+  --hero-glow: radial-gradient(circle at 85% 15%, rgba(52, 211, 153, 0.12), transparent 50%);
+  --grid-line-color: rgba(255, 255, 255, 0.045);
+  --slider-track: #27272a;
+  --slider-fill: #34d399;
+  --slider-thumb: #fafafa;
+  --scrollbar-thumb: #27272a;
+  --scrollbar-hover: #3f3f46;
+  --font-display: 'Playfair Display', Georgia, serif;
+  --font-body: 'Inter', system-ui, sans-serif;
+  --font-weight-body: 400;
+  --font-weight-heading: 700;
+  --radius-card: 2px;
+  --radius-control: 2px;
+  --radius-art: 2px;
+  --surface-card: var(--bg-surface);
+  --surface-card-elevated: var(--bg-surface-elevated);
+  --surface-blur: blur(0px);
+  --card-shadow: none;
+  --specular-border: var(--border-subtle);
+  --headline-tracking: -0.03em;
+}
+
+/* 4. AETHER — Bold Editorial & Prismatic Glass */
+[data-design='aether'] {
+  --bg-canvas: #07070c;
+  --bg-sidebar: rgba(12, 12, 20, 0.92);
+  --bg-player: rgba(10, 10, 18, 0.92);
+  --bg-surface: rgba(20, 20, 32, 0.65);
+  --bg-surface-elevated: rgba(32, 32, 50, 0.75);
+  --bg-surface-hover: rgba(44, 44, 68, 0.85);
+  --border-subtle: rgba(255, 255, 255, 0.18);
+  --border-strong: rgba(240, 171, 252, 0.45);
+  --border-width: 1px;
+  --text-primary: #ffffff;
+  --text-secondary: #d4d4e8;
+  --text-muted: #8e8ea8;
+  --accent: #f0abfc;
+  --accent-hover: #38bdf8;
+  --accent-soft: rgba(240, 171, 252, 0.16);
+  --accent-text: #f0abfc;
+  --accent-ink: #07070c;
+  --ambient-glow: rgba(56, 189, 248, 0.13);
+  --hero-glow: conic-gradient(from 140deg at 75% 30%, rgba(240, 171, 252, 0.22), rgba(56, 189, 248, 0.22), rgba(250, 204, 21, 0.14), rgba(240, 171, 252, 0.22));
+  --grid-line-color: rgba(255, 255, 255, 0.08);
+  --slider-track: rgba(255, 255, 255, 0.18);
+  --slider-fill: #f0abfc;
+  --slider-thumb: #ffffff;
+  --scrollbar-thumb: rgba(255, 255, 255, 0.22);
+  --scrollbar-hover: rgba(240, 171, 252, 0.45);
+  --font-display: 'Playfair Display', Georgia, serif;
+  --font-body: 'Space Grotesk', system-ui, sans-serif;
+  --font-weight-body: 500;
+  --font-weight-heading: 700;
+  --radius-card: 0px;
+  --radius-control: 0px;
+  --radius-art: 0px;
+  --surface-card: var(--bg-surface);
+  --surface-card-elevated: var(--bg-surface-elevated);
+  --surface-blur: blur(14px);
+  --card-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+  --specular-border: var(--border-subtle);
+  --headline-tracking: -0.035em;
+}
+
+/* 5. LUCIDBLOOM — Psychedelic Gradients */
+[data-design='lucidbloom'] {
+  --bg-canvas: #0c0816;
+  --bg-sidebar: rgba(18, 11, 34, 0.9);
+  --bg-player: rgba(16, 10, 30, 0.9);
+  --bg-surface: rgba(28, 17, 48, 0.78);
+  --bg-surface-elevated: rgba(42, 24, 70, 0.88);
+  --bg-surface-hover: rgba(58, 32, 94, 0.92);
+  --border-subtle: rgba(244, 114, 182, 0.35);
+  --border-strong: rgba(34, 211, 238, 0.65);
+  --border-width: 1.5px;
+  --text-primary: #fff7ed;
+  --text-secondary: #f5d0fe;
+  --text-muted: #c084fc;
+  --accent: #f472b6;
+  --accent-hover: #22d3ee;
+  --accent-soft: rgba(244, 114, 182, 0.2);
+  --accent-text: #f472b6;
+  --accent-ink: #0c0816;
+  --ambient-glow: rgba(236, 72, 153, 0.22);
+  --hero-glow: radial-gradient(circle at 20% 20%, rgba(236, 72, 153, 0.32), transparent 50%), radial-gradient(circle at 80% 70%, rgba(34, 211, 238, 0.28), transparent 50%);
+  --grid-line-color: transparent;
+  --slider-track: rgba(244, 114, 182, 0.25);
+  --slider-fill: #22d3ee;
+  --slider-thumb: #fff7ed;
+  --scrollbar-thumb: rgba(244, 114, 182, 0.35);
+  --scrollbar-hover: rgba(34, 211, 238, 0.6);
+  --font-display: 'Fredoka', system-ui, sans-serif;
+  --font-body: 'Plus Jakarta Sans', system-ui, sans-serif;
+  --font-weight-body: 500;
+  --font-weight-heading: 700;
+  --radius-card: 22px;
+  --radius-control: 16px;
+  --radius-art: 16px;
+  --surface-card: var(--bg-surface);
+  --surface-card-elevated: var(--bg-surface-elevated);
+  --surface-blur: blur(12px);
+  --card-shadow: 0 12px 32px -6px rgba(236, 72, 153, 0.25), 0 0 0 1px rgba(34, 211, 238, 0.15);
+  --specular-border: var(--border-subtle);
+  --headline-tracking: -0.02em;
+}
+
+/* 6. CIRRUS — Light & Airy */
+[data-design='cirrus'] {
+  --bg-canvas: #f4f7fb;
+  --bg-sidebar: #ffffff;
+  --bg-player: rgba(255, 255, 255, 0.94);
+  --bg-surface: #ffffff;
+  --bg-surface-elevated: #eef3f9;
+  --bg-surface-hover: #e4ecf6;
+  --border-subtle: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --border-width: 1px;
+  --text-primary: #1e293b;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --accent: #2563eb;
+  --accent-hover: #3b82f6;
+  --accent-soft: rgba(37, 99, 235, 0.11);
+  --accent-text: #2563eb;
+  --accent-ink: #ffffff;
+  --ambient-glow: rgba(59, 130, 246, 0.08);
+  --hero-glow: radial-gradient(circle at 80% 20%, rgba(59, 130, 246, 0.1), transparent 60%);
+  --grid-line-color: transparent;
+  --slider-track: #e2e8f0;
+  --slider-fill: #2563eb;
+  --slider-thumb: #1e293b;
+  --scrollbar-thumb: #cbd5e1;
+  --scrollbar-hover: #94a3b8;
+  --font-display: 'DM Sans', system-ui, sans-serif;
+  --font-body: 'DM Sans', system-ui, sans-serif;
+  --font-weight-body: 500;
+  --font-weight-heading: 500;
+  --radius-card: 20px;
+  --radius-control: 9999px;
+  --radius-art: 14px;
+  --surface-card: var(--bg-surface);
+  --surface-card-elevated: var(--bg-surface-elevated);
+  --surface-blur: blur(0px);
+  --card-shadow: 0 6px 24px -4px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
+  --specular-border: var(--border-subtle);
+  --headline-tracking: -0.015em;
 }
 
 @layer base {
@@ -152,6 +425,7 @@
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     font-family: var(--font-body);
+    font-weight: var(--font-weight-body);
   }
 
   h1,
@@ -159,6 +433,7 @@
   h3,
   h4 {
     font-family: var(--font-display);
+    font-weight: var(--font-weight-heading);
     letter-spacing: var(--headline-tracking);
     text-wrap: balance;
   }
@@ -166,6 +441,8 @@
 
 .font-display {
   font-family: var(--font-display);
+  font-weight: var(--font-weight-heading);
+  letter-spacing: var(--headline-tracking);
 }
 
 .font-body {
@@ -199,18 +476,92 @@
   );
 }
 
+[data-design='lucidbloom'] .app-ambient {
+  background-image:
+    radial-gradient(circle at 20% 18%, rgba(236, 72, 153, 0.2), transparent 45%),
+    radial-gradient(circle at 82% 72%, rgba(34, 211, 238, 0.16), transparent 48%);
+}
+
+/* Cairn & Aether architectural 48px background grid overlay */
+.app-grid-stage {
+  position: relative;
+}
+
+.app-grid-stage::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, var(--grid-line-color) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line-color) 1px, transparent 1px);
+  background-size: 48px 48px;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* Scoped mini grid inside preview cards */
+.design-preview-scope {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-weight: var(--font-weight-body);
+  position: relative;
+  overflow: hidden;
+}
+
+.design-preview-scope::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, var(--grid-line-color) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line-color) 1px, transparent 1px);
+  background-size: 24px 24px;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* Lucidbloom floating cosmic blobs */
+.lucidbloom-blobs {
+  display: none;
+}
+
+[data-design='lucidbloom'] .lucidbloom-blobs {
+  display: block;
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+}
+
+@keyframes floatSlow {
+  0%,
+  100% {
+    transform: translate(0, 0) scale(1);
+  }
+  50% {
+    transform: translate(18px, -14px) scale(1.06);
+  }
+}
+
+.animate-blob {
+  animation: floatSlow 9s ease-in-out infinite;
+}
+
+/* Adaptive design cards & controls */
 .design-card {
   border-radius: var(--radius-card);
   background-color: var(--surface-card);
-  border: 1px solid var(--specular-border);
+  border: var(--border-width) solid var(--specular-border);
   backdrop-filter: var(--surface-blur);
   -webkit-backdrop-filter: var(--surface-blur);
   box-shadow: var(--card-shadow);
   transition:
-    transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
-    background-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
-    border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1);
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .design-card-interactive:hover {
@@ -218,8 +569,58 @@
   border-color: var(--border-strong);
 }
 
+/* Theme-specific surface & typographic flourishes */
+[data-design='penumbra'] .design-card-interactive:hover,
+[data-design='cairn'] .design-card-interactive:hover {
+  border-color: var(--accent);
+}
+
+[data-design='marque'] .design-card-interactive:hover {
+  border-color: #a78bfa;
+  transform: translateY(-2px);
+}
+
 [data-design='liquid-glass'] .design-card-interactive:hover {
   transform: translateY(-2px);
+}
+
+[data-design='aether'] .design-card {
+  border-style: solid;
+  border-image: linear-gradient(
+      135deg,
+      rgba(240, 171, 252, 0.55),
+      rgba(56, 189, 248, 0.45),
+      rgba(253, 224, 71, 0.4),
+      rgba(255, 255, 255, 0.15)
+    )
+    1;
+}
+
+[data-design='aether'] .font-display,
+[data-design='aether'] h1,
+[data-design='aether'] h2,
+[data-design='aether'] h3 {
+  font-style: italic;
+}
+
+[data-design='lucidbloom'] .design-card-interactive:hover {
+  border-color: #22d3ee;
+  box-shadow: 0 14px 36px -4px rgba(244, 114, 182, 0.38), 0 0 18px rgba(34, 211, 238, 0.25);
+  transform: translateY(-3px);
+}
+
+[data-design='cirrus'] .design-card-interactive:hover {
+  box-shadow: 0 12px 30px -6px rgba(37, 99, 235, 0.12), 0 2px 6px rgba(15, 23, 42, 0.05);
+  transform: translateY(-2px);
+}
+
+[data-design='cirrus'] .font-display,
+[data-design='cirrus'] h1,
+[data-design='cirrus'] h2,
+[data-design='cirrus'] h3,
+[data-design='cirrus'] h4,
+[data-design='cirrus'] button {
+  font-weight: 500;
 }
 
 .design-control {
@@ -228,6 +629,37 @@
 
 .design-art {
   border-radius: var(--radius-art);
+}
+
+.design-btn-primary {
+  background-color: var(--accent);
+  color: var(--accent-ink);
+  border-radius: var(--radius-control);
+  font-weight: var(--font-weight-heading);
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 180ms ease,
+    background-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.design-btn-primary:hover {
+  background-color: var(--accent-hover);
+}
+
+[data-design='lucidbloom'] .design-btn-primary {
+  background-image: linear-gradient(135deg, #f472b6 0%, #a855f7 50%, #22d3ee 100%);
+  color: #090514;
+  font-weight: 700;
+  box-shadow: 0 4px 20px rgba(244, 114, 182, 0.45);
+}
+
+[data-design='aether'] .design-btn-primary {
+  background-image: linear-gradient(90deg, #f0abfc, #38bdf8);
+  color: #07070c;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 @keyframes vinyl-spin {

@@ -1,11 +1,17 @@
+import { useMemo } from 'react';
 import { Pause, Play } from 'lucide-react';
 import {
   type Playlist,
-  resolvePlaylistTracks,
   useNavigationStore,
   usePlayerStore,
   usePreferencesStore,
 } from '../../core';
+import {
+  buildLiveTrackMap,
+  resolveLiveTracksByIds,
+} from '../../services/music/charts/catalogLookup';
+import { useLatestCharts } from '../../services/music/charts/useLatestCharts';
+import { usePersonalizationStore } from '../../services/personalization/personalizationStore';
 import { Artwork } from '../ui/Artwork';
 
 interface PlaylistCardProps {
@@ -16,14 +22,22 @@ export function PlaylistCard({ playlist }: PlaylistCardProps) {
   const openPlaylist = useNavigationStore((s) => s.openPlaylist);
   const density = usePreferencesStore((s) => s.density);
 
+  const queue = usePlayerStore((s) => s.queue);
   const contextLabel = usePlayerStore((s) => s.contextLabel);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const playQueue = usePlayerStore((s) => s.playQueue);
   const togglePlayPause = usePlayerStore((s) => s.togglePlayPause);
 
+  const discoveredTracks = usePersonalizationStore((s) => s.discoveredTracks);
+  const { data: latestCharts } = useLatestCharts();
+
+  const resolvedTracks = useMemo(() => {
+    const map = buildLiveTrackMap(discoveredTracks, queue, latestCharts);
+    return resolveLiveTracksByIds(playlist.trackIds, map);
+  }, [discoveredTracks, latestCharts, playlist.trackIds, queue]);
+
   const isPlaylistActive = contextLabel === playlist.name;
   const isPlaylistPlaying = isPlaylistActive && isPlaying;
-  const resolvedTracks = resolvePlaylistTracks(playlist.trackIds);
   const coverUrl = playlist.artworkUrl ?? resolvedTracks[0]?.artworkUrl ?? null;
 
   const handleQuickPlay = (e: React.MouseEvent) => {
@@ -79,11 +93,11 @@ export function PlaylistCard({ playlist }: PlaylistCardProps) {
           {playlist.name}
         </p>
         <p className="mt-1 line-clamp-1 text-[12px] text-[var(--text-secondary)]">
-          {playlist.description || 'Personal local playlist'}
+          {playlist.description || 'Personal playlist'}
         </p>
         <p className="mt-1.5 text-[12px] text-[var(--text-muted)] truncate">
-          {playlist.ownerMode === 'curated' ? playlist.curatorName ?? 'Editorial' : 'Your Playlist'}{' '}
-          · {resolvedTracks.length} {resolvedTracks.length === 1 ? 'track' : 'tracks'}
+          Your Playlist · {playlist.trackIds.length}{' '}
+          {playlist.trackIds.length === 1 ? 'track' : 'tracks'}
         </p>
       </div>
     </div>

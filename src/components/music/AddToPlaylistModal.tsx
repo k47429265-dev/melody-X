@@ -1,10 +1,13 @@
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { Check, Plus, X } from 'lucide-react';
 import {
-  getTrackById,
   useLibraryStore,
   useNavigationStore,
+  usePlayerStore,
 } from '../../core';
+import { buildLiveTrackMap } from '../../services/music/charts/catalogLookup';
+import { useLatestCharts } from '../../services/music/charts/useLatestCharts';
+import { usePersonalizationStore } from '../../services/personalization/personalizationStore';
 import { Artwork } from '../ui/Artwork';
 
 export function AddToPlaylistModal() {
@@ -16,17 +19,26 @@ export function AddToPlaylistModal() {
   const removeTrackFromPlaylist = useLibraryStore((s) => s.removeTrackFromPlaylist);
   const createPlaylist = useLibraryStore((s) => s.createPlaylist);
 
+  const queue = usePlayerStore((s) => s.queue);
+  const discoveredTracks = usePersonalizationStore((s) => s.discoveredTracks);
+  const recordDiscoveredTrack = usePersonalizationStore((s) => s.recordDiscoveredTrack);
+  const { data: latestCharts } = useLatestCharts();
+
   const [newName, setNewName] = useState('');
 
-  if (!trackId) return null;
+  const track = useMemo(() => {
+    if (!trackId) return null;
+    const map = buildLiveTrackMap(discoveredTracks, queue, latestCharts);
+    return map.get(trackId) ?? null;
+  }, [discoveredTracks, latestCharts, queue, trackId]);
 
-  const track = getTrackById(trackId);
-  if (!track) return null;
+  if (!trackId || !track) return null;
 
   const handleCreateQuick = (e: FormEvent) => {
     e.preventDefault();
     const trimmed = newName.trim();
     if (!trimmed) return;
+    recordDiscoveredTrack(track);
     createPlaylist(trimmed, '', [track.id]);
     setNewName('');
   };
@@ -77,11 +89,14 @@ export function AddToPlaylistModal() {
                 <button
                   key={playlist.id}
                   type="button"
-                  onClick={() =>
-                    containsTrack
-                      ? removeTrackFromPlaylist(playlist.id, track.id)
-                      : addTrackToPlaylist(playlist.id, track.id)
-                  }
+                  onClick={() => {
+                    recordDiscoveredTrack(track);
+                    if (containsTrack) {
+                      removeTrackFromPlaylist(playlist.id, track.id);
+                    } else {
+                      addTrackToPlaylist(playlist.id, track.id);
+                    }
+                  }}
                   className="flex w-full items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-elevated)]"
                 >
                   <div className="min-w-0">

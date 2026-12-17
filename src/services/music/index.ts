@@ -15,7 +15,11 @@ export { InternetArchiveProvider } from './providers/internet-archive/InternetAr
 export { AudiusProvider } from './providers/audius/AudiusProvider';
 export { OpenverseProvider } from './providers/openverse/OpenverseProvider';
 export { WikimediaProvider } from './providers/wikimedia/WikimediaProvider';
+export { CcMixterProvider } from './providers/ccmixter/CcMixterProvider';
+export { ITunesProvider } from './providers/itunes/ITunesProvider';
+export { RadioBrowserProvider } from './providers/radiobrowser/RadioBrowserProvider';
 export { JamendoProvider } from './providers/jamendo/JamendoProvider';
 export { YouTubeProvider } from './providers/youtube/YouTubeProvider';
 export { SoundCloudProvider } from './providers/soundcloud/SoundCloudProvider';
 export { MockProvider } from './providers/mock/MockProvider';
+export * from './charts/LatestSongsReferenceService';

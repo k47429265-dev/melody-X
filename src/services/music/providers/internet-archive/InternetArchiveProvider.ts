@@ -344,12 +344,21 @@ export class InternetArchiveProvider implements MusicProvider {
       return { docs: [], numFound: 0 };
     }
 
+    const rawWords = cleanQuery.split(/\s+/).filter(Boolean);
+    const stopWords = new Set(['a', 'an', 'and', 'at', 'by', 'for', 'in', 'is', 'of', 'on', 'or', 'the', 'to', 'with']);
+    const meaningfulWords = rawWords.filter((w) => w.length > 1 && !stopWords.has(w.toLowerCase()));
+    const queryWords = meaningfulWords.length > 0 ? meaningfulWords : rawWords;
+    const coreClause =
+      rawWords.length > 1
+        ? `title:"${cleanQuery}"^4 OR creator:"${cleanQuery}"^3 OR (${queryWords.join(' AND ')})`
+        : cleanQuery;
+
     const licenseClause =
       '(licenseurl:*creativecommons* OR licenseurl:*publicdomain* OR collection:etree OR collection:netlabels)';
     const collectionBias =
       '(collection:netlabels OR collection:etree OR collection:audio_music)';
 
-    const luceneQuery = `(${cleanQuery}) AND mediatype:audio AND ${collectionBias} AND ${licenseClause}`;
+    const luceneQuery = `(${coreClause}) AND mediatype:audio AND ${collectionBias} AND ${licenseClause}`;
 
     const url = new URL(ARCHIVE_SEARCH_ENDPOINT);
     url.searchParams.set('q', luceneQuery);
@@ -370,7 +379,9 @@ export class InternetArchiveProvider implements MusicProvider {
     for (const field of fields) {
       url.searchParams.append('fl[]', field);
     }
-    url.searchParams.append('sort[]', 'downloads desc');
+    if (rawWords.length <= 1) {
+      url.searchParams.append('sort[]', 'downloads desc');
+    }
     url.searchParams.set('rows', String(params.limit));
     url.searchParams.set('page', String(params.page));
     url.searchParams.set('output', 'json');

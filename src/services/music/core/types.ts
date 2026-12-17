@@ -11,6 +11,9 @@ export type MusicProviderId =
   | 'audius'
   | 'openverse'
   | 'wikimedia'
+  | 'ccmixter'
+  | 'itunes'
+  | 'radiobrowser'
   | 'youtube'
   | 'soundcloud'
   | 'mock';

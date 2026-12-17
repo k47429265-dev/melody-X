@@ -28,6 +28,7 @@ export interface OfflineEligibilityResult {
     | 'audius'
     | 'openverse'
     | 'wikimedia'
+    | 'ccmixter'
     | null;
 }
 
@@ -52,8 +53,8 @@ export interface OfflineTrackWithRights extends PlayableTrack {
 }
 
 const OPEN_DIRECT_PROVIDERS = new Set<
-  'internet-archive' | 'jamendo' | 'audius' | 'openverse' | 'wikimedia'
->(['internet-archive', 'jamendo', 'audius', 'openverse', 'wikimedia']);
+  'internet-archive' | 'jamendo' | 'audius' | 'openverse' | 'wikimedia' | 'ccmixter'
+>(['internet-archive', 'jamendo', 'audius', 'openverse', 'wikimedia', 'ccmixter']);
 
 export function checkOfflineEligibility(
   track: OfflineTrackWithRights,
@@ -107,14 +108,16 @@ export function checkOfflineEligibility(
       | 'jamendo'
       | 'audius'
       | 'openverse'
-      | 'wikimedia',
+      | 'wikimedia'
+      | 'ccmixter',
   )
     ? (track.providerId as
         | 'internet-archive'
         | 'jamendo'
         | 'audius'
         | 'openverse'
-        | 'wikimedia')
+        | 'wikimedia'
+        | 'ccmixter')
     : null;
 
   if (!provider) {

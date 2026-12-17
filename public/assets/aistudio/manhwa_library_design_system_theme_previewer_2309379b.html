@@ -1,0 +1,1203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>InkTrack — Manhwa Library Design Direction Explorer</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts covering all 6 typographic directions -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,600;1,700&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=Fredoka:wght@500;600;700&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600;1,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <style>
+    /* ==========================================================================
+       DESIGN TOKENS & ARCHITECTURE FOR ALL 6 THEMES
+       ========================================================================== */
+    :root {
+      --bg-canvas: #0d0e11;
+      --bg-surface: #14161a;
+      --bg-surface-elevated: #1a1d23;
+      --border-color: #24272e;
+      --border-width: 1px;
+      --text-primary: #f3f4f6;
+      --text-secondary: #9ca3af;
+      --text-muted: #6b7280;
+      --accent-primary: #e5e7eb;
+      --accent-secondary: #94a3b8;
+      --accent-text: #0d0e11;
+      --font-display: 'Instrument Serif', Georgia, serif;
+      --font-body: 'Inter', -apple-system, sans-serif;
+      --font-weight-body: 400;
+      --font-weight-heading: 500;
+      --radius-card: 8px;
+      --radius-control: 6px;
+      --radius-badge: 4px;
+      --card-shadow: none;
+      --card-backdrop: none;
+      --grid-line-color: transparent;
+      --hero-glow: none;
+    }
+
+    /* 1. PENUMBRA — minimal dark (Recommended) */
+    [data-theme="penumbra"] {
+      --bg-canvas: #0d0e11;
+      --bg-surface: #13151a;
+      --bg-surface-elevated: #191c22;
+      --border-color: #24272f;
+      --border-width: 1px;
+      --text-primary: #f1f3f5;
+      --text-secondary: #9aa1ad;
+      --text-muted: #636b78;
+      --accent-primary: #e2e8f0;
+      --accent-secondary: #64748b;
+      --accent-text: #0d0e11;
+      --font-display: 'Cormorant Garamond', Georgia, serif;
+      --font-body: 'Inter', sans-serif;
+      --font-weight-body: 400;
+      --font-weight-heading: 600;
+      --radius-card: 8px;
+      --radius-control: 6px;
+      --radius-badge: 4px;
+      --card-shadow: 0 1px 0 rgba(255, 255, 255, 0.03);
+      --card-backdrop: none;
+      --grid-line-color: transparent;
+      --hero-glow: radial-gradient(circle at 80% 20%, rgba(148, 163, 184, 0.08), transparent 55%);
+    }
+
+    /* 2. MARQUE — violet & lavender */
+    [data-theme="marque"] {
+      --bg-canvas: #0f0a1e;
+      --bg-surface: #18122e;
+      --bg-surface-elevated: #231b42;
+      --border-color: rgba(167, 139, 250, 0.22);
+      --border-width: 1px;
+      --text-primary: #f5f3ff;
+      --text-secondary: #c4b5fd;
+      --text-muted: #8b7ec8;
+      --accent-primary: #a78bfa;
+      --accent-secondary: #7c3aed;
+      --accent-text: #0f0a1e;
+      --font-display: 'Space Grotesk', sans-serif;
+      --font-body: 'Plus Jakarta Sans', sans-serif;
+      --font-weight-body: 400;
+      --font-weight-heading: 700;
+      --radius-card: 14px;
+      --radius-control: 10px;
+      --radius-badge: 8px;
+      --card-shadow: 0 8px 28px -8px rgba(109, 40, 217, 0.28);
+      --card-backdrop: none;
+      --grid-line-color: transparent;
+      --hero-glow: radial-gradient(circle at 75% 25%, rgba(167, 139, 250, 0.22), transparent 60%);
+    }
+
+    /* 3. CAIRN — editorial dark */
+    [data-theme="cairn"] {
+      --bg-canvas: #09090b;
+      --bg-surface: #0d0d10;
+      --bg-surface-elevated: #141418;
+      --border-color: #27272a;
+      --border-width: 1px;
+      --text-primary: #fafafa;
+      --text-secondary: #a1a1aa;
+      --text-muted: #71717a;
+      --accent-primary: #34d399;
+      --accent-secondary: #10b981;
+      --accent-text: #042f2e;
+      --font-display: 'Playfair Display', Georgia, serif;
+      --font-body: 'Inter', sans-serif;
+      --font-weight-body: 400;
+      --font-weight-heading: 700;
+      --radius-card: 2px;
+      --radius-control: 2px;
+      --radius-badge: 2px;
+      --card-shadow: none;
+      --card-backdrop: none;
+      --grid-line-color: rgba(255, 255, 255, 0.045);
+      --hero-glow: radial-gradient(circle at 85% 15%, rgba(52, 211, 153, 0.12), transparent 50%);
+    }
+
+    /* 4. AETHER — bold editorial */
+    [data-theme="aether"] {
+      --bg-canvas: #07070c;
+      --bg-surface: rgba(20, 20, 32, 0.65);
+      --bg-surface-elevated: rgba(32, 32, 50, 0.75);
+      --border-color: rgba(255, 255, 255, 0.18);
+      --border-width: 1px;
+      --text-primary: #ffffff;
+      --text-secondary: #d4d4e8;
+      --text-muted: #8e8ea8;
+      --accent-primary: #f0abfc;
+      --accent-secondary: #38bdf8;
+      --accent-text: #07070c;
+      --font-display: 'Playfair Display', Georgia, serif;
+      --font-body: 'Space Grotesk', sans-serif;
+      --font-weight-body: 500;
+      --font-weight-heading: 700;
+      --radius-card: 0px;
+      --radius-control: 0px;
+      --radius-badge: 0px;
+      --card-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+      --card-backdrop: blur(14px);
+      --grid-line-color: rgba(255, 255, 255, 0.08);
+      --hero-glow: conic-gradient(from 140deg at 75% 30%, rgba(240, 171, 252, 0.22), rgba(56, 189, 248, 0.22), rgba(250, 204, 21, 0.14), rgba(240, 171, 252, 0.22));
+    }
+
+    /* 5. LUCIDBLOOM — psychedelic gradients */
+    [data-theme="lucidbloom"] {
+      --bg-canvas: #0c0816;
+      --bg-surface: rgba(28, 17, 48, 0.78);
+      --bg-surface-elevated: rgba(42, 24, 70, 0.88);
+      --border-color: rgba(244, 114, 182, 0.35);
+      --border-width: 1.5px;
+      --text-primary: #fff7ed;
+      --text-secondary: #f5d0fe;
+      --text-muted: #c084fc;
+      --accent-primary: #f472b6;
+      --accent-secondary: #22d3ee;
+      --accent-text: #0c0816;
+      --font-display: 'Fredoka', cursive, sans-serif;
+      --font-body: 'Plus Jakarta Sans', sans-serif;
+      --font-weight-body: 500;
+      --font-weight-heading: 700;
+      --radius-card: 22px;
+      --radius-control: 16px;
+      --radius-badge: 999px;
+      --card-shadow: 0 12px 32px -6px rgba(236, 72, 153, 0.25), 0 0 0 1px rgba(34, 211, 238, 0.15);
+      --card-backdrop: blur(12px);
+      --grid-line-color: transparent;
+      --hero-glow: radial-gradient(circle at 20% 20%, rgba(236, 72, 153, 0.32), transparent 50%), radial-gradient(circle at 80% 70%, rgba(34, 211, 238, 0.28), transparent 50%);
+    }
+
+    /* 6. CIRRUS — light & airy */
+    [data-theme="cirrus"] {
+      --bg-canvas: #f4f7fb;
+      --bg-surface: #ffffff;
+      --bg-surface-elevated: #eef3f9;
+      --border-color: #e2e8f0;
+      --border-width: 1px;
+      --text-primary: #1e293b;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --accent-primary: #2563eb;
+      --accent-secondary: #3b82f6;
+      --accent-text: #ffffff;
+      --font-display: 'DM Sans', sans-serif;
+      --font-body: 'DM Sans', sans-serif;
+      --font-weight-body: 500;
+      --font-weight-heading: 500;
+      --radius-card: 20px;
+      --radius-control: 9999px;
+      --radius-badge: 9999px;
+      --card-shadow: 0 6px 24px -4px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
+      --card-backdrop: none;
+      --grid-line-color: transparent;
+      --hero-glow: radial-gradient(circle at 80% 20%, rgba(59, 130, 246, 0.1), transparent 60%);
+    }
+
+    /* ==========================================================================
+       THEME-DRIVEN SURFACE & COMPONENT RULES
+       ========================================================================== */
+    .preview-stage {
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--font-body);
+      font-weight: var(--font-weight-body);
+      transition: background-color 0.32s cubic-bezier(0.22, 1, 0.36, 1), color 0.25s ease;
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* Cairn & Aether architectural background grid overlay */
+    .preview-stage::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(to right, var(--grid-line-color) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--grid-line-color) 1px, transparent 1px);
+      background-size: 48px 48px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* Lucidbloom ambient cosmic liquid blobs */
+    .lucidbloom-blobs {
+      display: none;
+    }
+    [data-theme="lucidbloom"] .lucidbloom-blobs {
+      display: block;
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      overflow: hidden;
+    }
+
+    .theme-card {
+      background: var(--bg-surface);
+      border: var(--border-width) solid var(--border-color);
+      border-radius: var(--radius-card);
+      box-shadow: var(--card-shadow);
+      backdrop-filter: var(--card-backdrop);
+      -webkit-backdrop-filter: var(--card-backdrop);
+      transition: all 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    /* Aether Prismatic Iridescent Border treatment */
+    [data-theme="aether"] .theme-card {
+      border-image: linear-gradient(135deg, rgba(240, 171, 252, 0.55), rgba(56, 189, 248, 0.45), rgba(253, 224, 71, 0.4), rgba(255, 255, 255, 0.15)) 1;
+    }
+
+    /* Lucidbloom vibrant gradient border glow on hover */
+    [data-theme="lucidbloom"] .theme-card:hover {
+      border-color: #22d3ee;
+      box-shadow: 0 14px 36px -4px rgba(244, 114, 182, 0.38), 0 0 18px rgba(34, 211, 238, 0.25);
+      transform: translateY(-3px);
+    }
+
+    [data-theme="penumbra"] .theme-card:hover,
+    [data-theme="cairn"] .theme-card:hover {
+      border-color: var(--accent-primary);
+    }
+
+    [data-theme="marque"] .theme-card:hover {
+      border-color: #a78bfa;
+      transform: translateY(-2px);
+    }
+
+    [data-theme="cirrus"] .theme-card:hover {
+      box-shadow: 0 12px 30px -6px rgba(37, 99, 235, 0.12), 0 2px 6px rgba(15, 23, 42, 0.05);
+      transform: translateY(-2px);
+    }
+
+    .theme-control {
+      border-radius: var(--radius-control);
+      transition: all 0.2s ease;
+    }
+
+    .theme-badge {
+      border-radius: var(--radius-badge);
+    }
+
+    .theme-display-title {
+      font-family: var(--font-display);
+      font-weight: var(--font-weight-heading);
+      color: var(--text-primary);
+      letter-spacing: -0.02em;
+    }
+
+    /* Theme-specific typographic flourishes */
+    [data-theme="penumbra"] .theme-display-title {
+      letter-spacing: -0.015em;
+      font-weight: 600;
+    }
+
+    [data-theme="cairn"] .theme-display-title {
+      letter-spacing: -0.03em;
+      font-weight: 700;
+    }
+
+    [data-theme="aether"] .theme-display-title {
+      font-style: italic;
+      letter-spacing: -0.035em;
+      text-transform: none;
+    }
+
+    [data-theme="aether"] .hero-title {
+      font-size: clamp(2.25rem, 4.4vw, 3.6rem);
+      line-height: 0.96;
+    }
+
+    [data-theme="cirrus"] .theme-display-title,
+    [data-theme="cirrus"] .theme-heading,
+    [data-theme="cirrus"] .theme-btn,
+    [data-theme="cirrus"] .theme-badge {
+      font-weight: 500 !important;
+      letter-spacing: -0.01em;
+    }
+
+    .theme-btn-primary {
+      background: var(--accent-primary);
+      color: var(--accent-text);
+      border-radius: var(--radius-control);
+      font-weight: var(--font-weight-heading);
+      transition: all 0.2s ease;
+    }
+
+    [data-theme="lucidbloom"] .theme-btn-primary {
+      background: linear-gradient(135deg, #f472b6 0%, #a855f7 50%, #22d3ee 100%);
+      color: #090514;
+      font-weight: 700;
+      box-shadow: 0 4px 20px rgba(244, 114, 182, 0.45);
+    }
+
+    [data-theme="aether"] .theme-btn-primary {
+      background: linear-gradient(90deg, #f0abfc, #38bdf8);
+      color: #07070c;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      font-size: 0.78rem;
+    }
+
+    .theme-btn-secondary {
+      background: var(--bg-surface-elevated);
+      color: var(--text-primary);
+      border: var(--border-width) solid var(--border-color);
+      border-radius: var(--radius-control);
+    }
+
+    .theme-text-secondary {
+      color: var(--text-secondary);
+    }
+
+    .theme-text-muted {
+      color: var(--text-muted);
+    }
+
+    .theme-accent-text {
+      color: var(--accent-primary);
+    }
+
+    .theme-divider {
+      border-color: var(--border-color);
+    }
+
+    /* Custom scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.25);
+      border-radius: 999px;
+    }
+
+    @keyframes floatSlow {
+      0%, 100% { transform: translate(0, 0) scale(1); }
+      50% { transform: translate(18px, -14px) scale(1.06); }
+    }
+    .animate-blob {
+      animation: floatSlow 9s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body class="bg-[#090a0d] text-zinc-100 antialiased selection:bg-indigo-500/30">
+
+  <!-- ========================================================================
+       TOP DESIGN DIRECTION SWITCHER BAR (CONTROLLER SHELL)
+       ======================================================================== -->
+  <header class="sticky top-0 z-50 border-b border-zinc-800/90 bg-[#0b0c10]/95 backdrop-blur-xl">
+    <div class="max-w-[1440px] mx-auto px-4 sm:px-6 py-3">
+      <!-- Top Row: Title, Shortcuts, Compare Toggle -->
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <div class="flex items-center gap-3">
+          <div class="w-8 h-8 rounded-lg bg-zinc-900 border border-zinc-700/80 flex items-center justify-center text-emerald-400 font-bold text-sm shadow-inner">
+            UI
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <h1 class="text-sm sm:text-base font-semibold text-white tracking-tight">
+                Manhwa Library — Design Direction Explorer
+              </h1>
+              <span class="hidden md:inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-zinc-800 text-zinc-300 border border-zinc-700">
+                Press 1–6 to switch
+              </span>
+            </div>
+            <p id="active-theme-summary" class="text-xs text-zinc-400 line-clamp-1">
+              Clean, minimal dark look — fine hairline borders, calm surfaces, serif+grotesk type.
+            </p>
+          </div>
+        </div>
+
+        <!-- Right Controls: Typography/Palette Specs + Side-by-Side Compare -->
+        <div class="flex items-center gap-2 sm:gap-3">
+          <div id="token-readout" class="hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-zinc-900/90 border border-zinc-800 text-xs text-zinc-300">
+            <span class="text-zinc-500">Type:</span>
+            <span id="token-fonts" class="font-medium text-zinc-200">Cormorant Garamond + Inter</span>
+            <span class="text-zinc-700">|</span>
+            <span class="text-zinc-500">Radius:</span>
+            <span id="token-radius" class="font-medium text-zinc-200">8px Subtle</span>
+          </div>
+
+          <button
+            id="compare-toggle-btn"
+            onclick="toggleCompareMode()"
+            class="flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 transition cursor-pointer"
+          >
+            <svg class="w-4 h-4 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7m0 10a2 2 0 002 2h2a2 2 0 002-2V7a2 2 0 00-2-2h-2a2 2 0 00-2 2" />
+            </svg>
+            <span id="compare-btn-label">Compare All 6 Side-by-Side</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 6 Theme Selector Pills -->
+      <div id="theme-selector-bar" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+        <!-- Populated dynamically by JS -->
+      </div>
+    </div>
+  </header>
+
+  <!-- ========================================================================
+       SINGLE LIVE PREVIEW STAGE
+       ======================================================================== -->
+  <main id="single-preview-container" class="max-w-[1440px] mx-auto px-3 sm:px-6 py-6">
+    <!-- Active Design Direction Spec Banner -->
+    <div class="mb-4 rounded-xl border border-zinc-800 bg-zinc-900/60 px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div class="flex items-start sm:items-center gap-3">
+        <span id="spec-number" class="inline-flex items-center justify-center w-6 h-6 rounded-md bg-zinc-800 border border-zinc-700 text-xs font-bold text-zinc-200 shrink-0 mt-0.5 sm:mt-0">
+          1
+        </span>
+        <div>
+          <div class="flex flex-wrap items-center gap-2">
+            <h2 id="spec-title" class="text-sm font-semibold text-white">Penumbra — minimal dark</h2>
+            <span id="spec-tag" class="px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+              Recommended
+            </span>
+          </div>
+          <p id="spec-desc" class="text-xs text-zinc-400 mt-0.5">
+            Clean, minimal dark look — fine hairline borders, calm surfaces, serif+grotesk type. A refined upgrade of what you have now.
+          </p>
+        </div>
+      </div>
+
+      <!-- Swatches -->
+      <div class="flex items-center gap-2 shrink-0 self-end md:self-center">
+        <span class="text-[11px] text-zinc-500 mr-1">Palette:</span>
+        <div id="spec-swatches" class="flex items-center gap-1.5"></div>
+      </div>
+    </div>
+
+    <!-- THE LIVE MANHWA LIBRARY APP WINDOW -->
+    <div
+      id="app-preview-stage"
+      data-theme="penumbra"
+      class="preview-stage rounded-2xl border border-zinc-800 shadow-2xl min-h-[820px]"
+    >
+      <!-- Ambient Blobs (Visible in Lucidbloom) -->
+      <div class="lucidbloom-blobs">
+        <div class="animate-blob absolute -top-24 -left-20 w-96 h-96 rounded-full bg-fuchsia-600/30 blur-3xl"></div>
+        <div class="animate-blob absolute top-1/3 -right-24 w-[28rem] h-[28rem] rounded-full bg-cyan-500/25 blur-3xl" style="animation-delay: -3s;"></div>
+        <div class="animate-blob absolute -bottom-24 left-1/3 w-96 h-96 rounded-full bg-amber-500/20 blur-3xl" style="animation-delay: -6s;"></div>
+      </div>
+
+      <!-- INNER APP CONTENT -->
+      <div class="relative z-10">
+        <!-- App Top Navigation Bar -->
+        <nav class="border-b theme-divider px-4 sm:px-8 py-4 flex flex-wrap items-center justify-between gap-4">
+          <div class="flex items-center gap-6">
+            <!-- Brand -->
+            <div class="flex items-center gap-2.5">
+              <div class="w-8 h-8 theme-control flex items-center justify-center font-bold text-sm" style="background: var(--accent-primary); color: var(--accent-text);">
+                ✦
+              </div>
+              <div>
+                <span class="theme-display-title text-xl leading-none block">InkTrack</span>
+                <span class="text-[10px] uppercase tracking-widest theme-text-muted block mt-0.5">Manhwa Archive</span>
+              </div>
+            </div>
+
+            <!-- Navigation Tabs -->
+            <div class="hidden md:flex items-center gap-1.5 p-1 theme-control" style="background: var(--bg-surface-elevated); border: var(--border-width) solid var(--border-color);">
+              <button onclick="setAppTab('library', this)" class="app-tab-btn px-3.5 py-1.5 text-xs theme-control cursor-pointer" style="background: var(--accent-primary); color: var(--accent-text);">
+                Library (24)
+              </button>
+              <button onclick="setAppTab('updates', this)" class="app-tab-btn px-3.5 py-1.5 text-xs theme-control theme-text-secondary hover:opacity-80 cursor-pointer">
+                Updates
+              </button>
+              <button onclick="setAppTab('discover', this)" class="app-tab-btn px-3.5 py-1.5 text-xs theme-control theme-text-secondary hover:opacity-80 cursor-pointer">
+                Discover
+              </button>
+            </div>
+          </div>
+
+          <!-- Search & User Profile -->
+          <div class="flex items-center gap-3 flex-1 sm:flex-initial justify-end">
+            <div class="relative w-full sm:w-64">
+              <svg class="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 theme-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 104.5 4.5a7.5 7.5 0 0012.15 12.15z" />
+              </svg>
+              <input
+                id="manhwa-search"
+                type="text"
+                oninput="filterSeries()"
+                placeholder="Filter titles, genres..."
+                class="w-full pl-9 pr-3 py-1.5 text-xs theme-control outline-none"
+                style="background: var(--bg-surface); border: var(--border-width) solid var(--border-color); color: var(--text-primary);"
+              />
+            </div>
+
+            <div class="w-8 h-8 theme-control flex items-center justify-center text-xs font-semibold shrink-0" style="background: var(--bg-surface-elevated); border: var(--border-width) solid var(--border-color);">
+              HJ
+            </div>
+          </div>
+        </nav>
+
+        <!-- Main Library Workspace -->
+        <div class="px-4 sm:px-8 py-6 sm:py-8 space-y-8">
+
+          <!-- HERO FEATURED SPOTLIGHT -->
+          <section class="theme-card relative overflow-hidden p-6 sm:p-8" style="background-image: var(--hero-glow);">
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-center">
+              <!-- Left Editorial Metadata -->
+              <div class="lg:col-span-8 space-y-4">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="theme-badge px-2.5 py-1 text-[11px] uppercase tracking-wider" style="background: var(--accent-primary); color: var(--accent-text);">
+                    Featured Series
+                  </span>
+                  <span class="theme-badge px-2.5 py-1 text-[11px]" style="background: var(--bg-surface-elevated); border: var(--border-width) solid var(--border-color); color: var(--text-secondary);">
+                    Season 2 • Weekly
+                  </span>
+                  <span class="text-xs theme-text-muted">★ 4.94 (18.2k)</span>
+                </div>
+
+                <h2 class="theme-display-title hero-title text-3xl sm:text-5xl leading-[1.06]">
+                  Omniscient Reader’s Viewpoint
+                </h2>
+
+                <p class="text-xs sm:text-sm theme-text-secondary max-w-2xl leading-relaxed">
+                  Only Kim Dokja knows how the world ends. When the web novel he spent ten years reading suddenly becomes reality, his knowledge of the collapsed scenarios becomes humanity’s sole edge.
+                </p>
+
+                <!-- Progress Readout -->
+                <div class="max-w-md pt-1">
+                  <div class="flex items-center justify-between text-xs mb-1.5">
+                    <span class="theme-text-secondary">Reading Progress: <strong style="color: var(--text-primary);">Ch. 218</strong> / 224</span>
+                    <span class="theme-accent-text font-medium">6 New Chapters</span>
+                  </div>
+                  <div class="w-full h-1.5 theme-badge overflow-hidden" style="background: var(--bg-surface-elevated);">
+                    <div class="h-full transition-all duration-300" style="width: 88%; background: var(--accent-primary);"></div>
+                  </div>
+                </div>
+
+                <!-- Hero Actions -->
+                <div class="flex flex-wrap items-center gap-3 pt-2">
+                  <button onclick="showToast('Resuming Omniscient Reader’s Viewpoint — Chapter 219')" class="theme-btn-primary px-5 py-2.5 text-xs sm:text-sm flex items-center gap-2 cursor-pointer">
+                    <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                      <path d="M6.3 2.841A1.5 1.5 0 004 4.11V15.89a1.5 1.5 0 002.3 1.269l9.344-5.89a1.5 1.5 0 000-2.538L6.3 2.84z" />
+                    </svg>
+                    <span>Continue Reading Ch. 219</span>
+                  </button>
+                  <button onclick="showToast('Bookmarked to Reading List')" class="theme-btn-secondary px-4 py-2.5 text-xs sm:text-sm flex items-center gap-2 cursor-pointer hover:opacity-90">
+                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z" />
+                    </svg>
+                    <span>In Library</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Right Stylized CSS Illustrated Key Art Card -->
+              <div class="lg:col-span-4 flex justify-center lg:justify-end">
+                <div class="w-full max-w-[260px] aspect-[3/4] theme-card relative overflow-hidden p-5 flex flex-col justify-between select-none"
+                     style="background: linear-gradient(155deg, #111827 0%, #1e1b4b 48%, #090d16 100%);">
+                  <!-- Constellation SVG Line Art -->
+                  <svg class="absolute inset-0 w-full h-full opacity-35" viewBox="0 0 200 260" fill="none">
+                    <circle cx="100" cy="95" r="56" stroke="#93c5fd" stroke-width="0.6" stroke-dasharray="3 3" />
+                    <circle cx="100" cy="95" r="34" stroke="#c4b5fd" stroke-width="0.8" />
+                    <line x1="25" y1="35" x2="100" y2="95" stroke="#60a5fa" stroke-width="0.6" />
+                    <line x1="100" y1="95" x2="170" y2="55" stroke="#60a5fa" stroke-width="0.6" />
+                    <line x1="100" y1="95" x2="145" y2="180" stroke="#a78bfa" stroke-width="0.6" />
+                    <circle cx="25" cy="35" r="2.5" fill="#fff" />
+                    <circle cx="100" cy="95" r="3.5" fill="#93c5fd" />
+                    <circle cx="170" cy="55" r="2" fill="#fff" />
+                    <circle cx="145" cy="180" r="2.5" fill="#c4b5fd" />
+                  </svg>
+
+                  <div class="relative z-10 flex items-center justify-between">
+                    <span class="px-2 py-0.5 text-[10px] font-semibold tracking-widest uppercase bg-white/10 text-blue-200 backdrop-blur-sm rounded">
+                      REDICE STUDIO
+                    </span>
+                    <span class="text-xs text-blue-200/80 font-mono">#01</span>
+                  </div>
+
+                  <div class="relative z-10 text-center my-auto">
+                    <div class="text-[10px] tracking-[0.28em] uppercase text-blue-300/75 mb-1">전지적 독자 시점</div>
+                    <div class="font-serif italic text-2xl text-white leading-tight drop-shadow">
+                      Star Stream<br/>Scenario IV
+                    </div>
+                  </div>
+
+                  <div class="relative z-10 pt-3 border-t border-white/15 flex items-center justify-between text-[11px] text-slate-300">
+                    <span>Action • Fantasy</span>
+                    <span class="text-emerald-300 font-medium">UP</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- CONTINUE READING SHELF -->
+          <section class="space-y-3.5">
+            <div class="flex items-center justify-between">
+              <div>
+                <h3 class="theme-display-title text-xl sm:text-2xl">Continue Reading</h3>
+                <p class="text-xs theme-text-muted">Pick up right where you left off</p>
+              </div>
+              <span class="text-xs theme-accent-text font-medium cursor-pointer hover:underline">View History →</span>
+            </div>
+
+            <div id="continue-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <!-- Rendered dynamically via JS -->
+            </div>
+          </section>
+
+          <!-- POPULAR & RECENTLY UPDATED LIBRARY GRID -->
+          <section class="space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 class="theme-display-title text-xl sm:text-2xl">Library Collection</h3>
+                <p class="text-xs theme-text-muted">Tracked manhwa sorted by latest chapter release</p>
+              </div>
+
+              <!-- Genre Filter Pills -->
+              <div id="genre-filters" class="flex flex-wrap items-center gap-1.5">
+                <!-- Rendered via JS -->
+              </div>
+            </div>
+
+            <div id="library-grid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+              <!-- Rendered dynamically via JS -->
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- ========================================================================
+       SIDE-BY-SIDE 6-THEME COMPARISON MATRIX (HIDDEN BY DEFAULT)
+       ======================================================================== -->
+  <section id="compare-container" class="hidden max-w-[1440px] mx-auto px-4 sm:px-6 py-6">
+    <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="text-lg font-semibold text-white">Side-by-Side Visual Comparison</h2>
+        <p class="text-xs text-zinc-400">Click any design direction card below to inspect it in full-screen interactive mode.</p>
+      </div>
+    </div>
+
+    <div id="compare-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+      <!-- Populated dynamically with mini live-themed previews -->
+    </div>
+  </section>
+
+  <!-- Subtle Floating Notification Toast -->
+  <div id="toast-box" class="fixed bottom-5 right-5 z-50 pointer-events-none opacity-0 translate-y-2 transition-all duration-200">
+    <div class="px-4 py-2.5 rounded-xl bg-zinc-900/95 border border-zinc-700 text-xs text-zinc-100 shadow-2xl flex items-center gap-2">
+      <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+      <span id="toast-text">Action completed</span>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. DATA DEFINITIONS FOR ALL 6 THEMES FROM USER'S SCREENSHOT
+    // =========================================================================
+    const THEMES = [
+      {
+        id: 'penumbra',
+        number: 1,
+        name: 'Penumbra',
+        subtitle: 'minimal dark',
+        badge: 'Recommended',
+        description: 'Clean, minimal dark look — fine hairline borders, calm surfaces, serif+grotesk type. A refined upgrade of what you have now.',
+        fonts: 'Cormorant Garamond + Inter',
+        radius: '8px Subtle',
+        swatches: ['#0d0e11', '#13151a', '#24272f', '#e2e8f0']
+      },
+      {
+        id: 'marque',
+        number: 2,
+        name: 'Marque',
+        subtitle: 'violet & lavender',
+        badge: null,
+        description: 'Deep violet ink with layered lavender surfaces and geometric type — keeps and strengthens your current purple identity.',
+        fonts: 'Space Grotesk + Plus Jakarta',
+        radius: '14px Soft',
+        swatches: ['#0f0a1e', '#18122e', '#a78bfa', '#c4b5fd']
+      },
+      {
+        id: 'cairn',
+        number: 3,
+        name: 'Cairn',
+        subtitle: 'editorial dark',
+        badge: 'Selected in Shot',
+        description: 'Editorial dark: high-contrast serif headlines on near-black, hairline grids, a single mint accent.',
+        fonts: 'Playfair Display + Inter',
+        radius: '2px Crisp',
+        swatches: ['#09090b', '#141418', '#27272a', '#34d399']
+      },
+      {
+        id: 'aether',
+        number: 4,
+        name: 'Aether',
+        subtitle: 'bold editorial',
+        badge: null,
+        description: 'Bolder dark: brutalist grids, oversized italic serifs, prismatic glass effects — a dramatic magazine feel.',
+        fonts: 'Playfair Italic + Space Grotesk',
+        radius: '0px Brutalist',
+        swatches: ['#07070c', '#181828', '#f0abfc', '#38bdf8']
+      },
+      {
+        id: 'lucidbloom',
+        number: 5,
+        name: 'Lucidbloom',
+        subtitle: 'psychedelic gradients',
+        badge: null,
+        description: 'Dark with saturated liquid gradients and cosmic ornamentation — playful, energetic, manga-friendly.',
+        fonts: 'Fredoka + Plus Jakarta',
+        radius: '22px Playful',
+        swatches: ['#0c0816', '#2a1846', '#f472b6', '#22d3ee']
+      },
+      {
+        id: 'cirrus',
+        number: 6,
+        name: 'Cirrus',
+        subtitle: 'light & airy',
+        badge: 'Light Theme',
+        description: 'Light, airy SaaS: cloudy background, pill-shaped controls, one font at one weight (also gives your light theme a direction).',
+        fonts: 'DM Sans (Uniform 500)',
+        radius: '9999px Pill',
+        swatches: ['#f4f7fb', '#ffffff', '#e2e8f0', '#2563eb']
+      }
+    ];
+
+    // =========================================================================
+    // 2. MANHWA MOCK LIBRARY DATASET
+    // =========================================================================
+    const CONTINUE_SERIES = [
+      {
+        title: 'Solo Leveling: Ragnarok',
+        kr: '나 혼자만 레벨업: 라그나로크',
+        chapter: 'Ch. 41',
+        total: 'Ch. 44',
+        progress: 93,
+        unread: 3,
+        gradient: 'linear-gradient(135deg, #1e1b4b 0%, #312e81 55%, #09090b 100%)',
+        accentDot: '#818cf8'
+      },
+      {
+        title: 'The Beginning After the End',
+        kr: '끝이 아닌 시작',
+        chapter: 'Ch. 196',
+        total: 'Ch. 198',
+        progress: 98,
+        unread: 2,
+        gradient: 'linear-gradient(135deg, #064e3b 0%, #0f766e 55%, #090d16 100%)',
+        accentDot: '#34d399'
+      },
+      {
+        title: 'SSS-Class Suicide Hunter',
+        kr: 'SSS급 죽어야 사는 헌터',
+        chapter: 'Ch. 115',
+        total: 'Ch. 121',
+        progress: 84,
+        unread: 6,
+        gradient: 'linear-gradient(135deg, #4c0519 0%, #881337 55%, #0f0a19 100%)',
+        accentDot: '#fb7185'
+      },
+      {
+        title: 'Wind Breaker',
+        kr: '윈드브레이커',
+        chapter: 'Ch. 512',
+        total: 'Ch. 513',
+        progress: 99,
+        unread: 1,
+        gradient: 'linear-gradient(135deg, #172554 0%, #1d4ed8 55%, #09090b 100%)',
+        accentDot: '#60a5fa'
+      }
+    ];
+
+    const LIBRARY_SERIES = [
+      {
+        title: 'Tower of God',
+        genre: 'Fantasy',
+        status: 'Ongoing',
+        ch: 'Ch. 642',
+        rating: '4.9',
+        isNew: true,
+        coverBg: 'linear-gradient(160deg, #1e293b 0%, #7c2d12 65%, #09090b 100%)',
+        symbol: '◈'
+      },
+      {
+        title: 'Nano Machine',
+        genre: 'Murim',
+        status: 'Ongoing',
+        ch: 'Ch. 234',
+        rating: '4.8',
+        isNew: true,
+        coverBg: 'linear-gradient(160deg, #042f2e 0%, #115e59 60%, #09090b 100%)',
+        symbol: '❖'
+      },
+      {
+        title: 'Eleceed',
+        genre: 'Action',
+        status: 'Ongoing',
+        ch: 'Ch. 321',
+        rating: '4.9',
+        isNew: false,
+        coverBg: 'linear-gradient(160deg, #1e1b4b 0%, #4338ca 60%, #09090b 100%)',
+        symbol: '⚡'
+      },
+      {
+        title: 'Legend of the Northern Blade',
+        genre: 'Murim',
+        status: 'Completed',
+        ch: 'Ch. 202',
+        rating: '5.0',
+        isNew: false,
+        coverBg: 'linear-gradient(160deg, #18181b 0%, #3f3f46 58%, #09090b 100%)',
+        symbol: '⚔'
+      },
+      {
+        title: 'Doom Breaker',
+        genre: 'Fantasy',
+        status: 'Hiatus',
+        ch: 'Ch. 101',
+        rating: '4.8',
+        isNew: false,
+        coverBg: 'linear-gradient(160deg, #3b0764 0%, #7e22ce 60%, #09090b 100%)',
+        symbol: '✦'
+      },
+      {
+        title: 'Pick Me Up, Infinite Gacha',
+        genre: 'Action',
+        status: 'Ongoing',
+        ch: 'Ch. 124',
+        rating: '4.9',
+        isNew: true,
+        coverBg: 'linear-gradient(160deg, #451a03 0%, #b45309 60%, #09090b 100%)',
+        symbol: '♛'
+      }
+    ];
+
+    let activeThemeId = 'penumbra';
+    let selectedGenre = 'All';
+    let isCompareMode = false;
+
+    // =========================================================================
+    // 3. INITIALIZE & RENDER CONTROLS
+    // =========================================================================
+    function renderThemeSelector() {
+      const bar = document.getElementById('theme-selector-bar');
+      bar.innerHTML = THEMES.map(theme => {
+        const isActive = theme.id === activeThemeId;
+        return `
+          <button
+            onclick="selectTheme('${theme.id}')"
+            class="text-left p-2.5 rounded-xl border transition-all cursor-pointer flex flex-col justify-between gap-1.5 ${
+              isActive
+                ? 'bg-zinc-800/95 border-emerald-400/80 ring-1 ring-emerald-400/40 shadow-lg'
+                : 'bg-zinc-900/70 border-zinc-800 hover:border-zinc-700 hover:bg-zinc-900'
+            }"
+          >
+            <div class="flex items-center justify-between gap-1 w-full">
+              <span class="text-xs font-semibold ${isActive ? 'text-white' : 'text-zinc-200'} truncate">
+                ${theme.number}. ${theme.name}
+              </span>
+              <span class="flex items-center gap-1 shrink-0">
+                ${theme.swatches.slice(0, 3).map(hex => `
+                  <span class="w-2.5 h-2.5 rounded-full border border-white/20" style="background:${hex}"></span>
+                `).join('')}
+              </span>
+            </div>
+            <div class="flex items-center justify-between gap-1 w-full">
+              <span class="text-[11px] ${isActive ? 'text-emerald-300' : 'text-zinc-400'} truncate">
+                ${theme.subtitle}
+              </span>
+              ${isActive ? '<span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>' : ''}
+            </div>
+          </button>
+        `;
+      }).join('');
+    }
+
+    function selectTheme(themeId) {
+      activeThemeId = themeId;
+      const theme = THEMES.find(t => t.id === themeId);
+      const stage = document.getElementById('app-preview-stage');
+      stage.setAttribute('data-theme', themeId);
+
+      // Update Spec Readouts
+      document.getElementById('active-theme-summary').textContent = theme.description;
+      document.getElementById('token-fonts').textContent = theme.fonts;
+      document.getElementById('token-radius').textContent = theme.radius;
+      document.getElementById('spec-number').textContent = theme.number;
+      document.getElementById('spec-title').textContent = `${theme.name} — ${theme.subtitle}`;
+      document.getElementById('spec-desc').textContent = theme.description;
+
+      const tagEl = document.getElementById('spec-tag');
+      if (theme.badge) {
+        tagEl.textContent = theme.badge;
+        tagEl.classList.remove('hidden');
+      } else {
+        tagEl.classList.add('hidden');
+      }
+
+      document.getElementById('spec-swatches').innerHTML = theme.swatches.map(hex => `
+        <div class="flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-950 border border-zinc-800 text-[10px] font-mono text-zinc-300">
+          <span class="w-2.5 h-2.5 rounded-full border border-white/20" style="background:${hex}"></span>
+          <span>${hex}</span>
+        </div>
+      `).join('');
+
+      if (isCompareMode) {
+        toggleCompareMode(false);
+      }
+
+      renderThemeSelector();
+    }
+
+    // =========================================================================
+    // 4. RENDER MANHWA CARDS & FILTERS
+    // =========================================================================
+    function renderContinueShelf() {
+      const grid = document.getElementById('continue-grid');
+      grid.innerHTML = CONTINUE_SERIES.map(item => `
+        <div onclick="showToast('Opening ${item.title} (${item.chapter})')" class="theme-card p-3.5 flex gap-3.5 items-center cursor-pointer group">
+          <!-- Miniature Cover Art -->
+          <div class="w-14 h-20 theme-control shrink-0 relative overflow-hidden flex items-end p-1.5" style="background: ${item.gradient};">
+            <span class="w-2 h-2 rounded-full" style="background: ${item.accentDot};"></span>
+          </div>
+
+          <div class="min-w-0 flex-1 space-y-1.5">
+            <div class="flex items-start justify-between gap-1.5">
+              <h4 class="theme-heading text-xs sm:text-sm font-semibold truncate group-hover:underline" style="color: var(--text-primary);">
+                ${item.title}
+              </h4>
+              <span class="theme-badge px-1.5 py-0.5 text-[10px] font-semibold shrink-0" style="background: var(--accent-primary); color: var(--accent-text);">
+                +${item.unread}
+              </span>
+            </div>
+            <p class="text-[11px] theme-text-muted truncate">${item.kr}</p>
+            <div class="pt-1">
+              <div class="flex justify-between text-[10px] theme-text-secondary mb-1">
+                <span>${item.chapter}</span>
+                <span>${item.total}</span>
+              </div>
+              <div class="w-full h-1 theme-badge overflow-hidden" style="background: var(--bg-surface-elevated);">
+                <div class="h-full" style="width: ${item.progress}%; background: var(--accent-primary);"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function renderGenreFilters() {
+      const genres = ['All', 'Fantasy', 'Action', 'Murim'];
+      const container = document.getElementById('genre-filters');
+      container.innerHTML = genres.map(g => {
+        const active = g === selectedGenre;
+        return `
+          <button
+            onclick="setGenre('${g}')"
+            class="px-3 py-1 text-xs theme-control cursor-pointer transition"
+            style="${
+              active
+                ? 'background: var(--accent-primary); color: var(--accent-text);'
+                : 'background: var(--bg-surface); border: var(--border-width) solid var(--border-color); color: var(--text-secondary);'
+            }"
+          >
+            ${g}
+          </button>
+        `;
+      }).join('');
+    }
+
+    function setGenre(genre) {
+      selectedGenre = genre;
+      renderGenreFilters();
+      renderLibraryGrid();
+    }
+
+    function filterSeries() {
+      renderLibraryGrid();
+    }
+
+    function renderLibraryGrid() {
+      const query = (document.getElementById('manhwa-search')?.value || '').toLowerCase();
+      const filtered = LIBRARY_SERIES.filter(item => {
+        const matchesGenre = selectedGenre === 'All' || item.genre === selectedGenre;
+        const matchesQuery = item.title.toLowerCase().includes(query) || item.genre.toLowerCase().includes(query);
+        return matchesGenre && matchesQuery;
+      });
+
+      const grid = document.getElementById('library-grid');
+      if (filtered.length === 0) {
+        grid.innerHTML = `
+          <div class="col-span-full theme-card p-8 text-center text-xs theme-text-muted">
+            No series matched your filter. Try clearing the search box.
+          </div>
+        `;
+        return;
+      }
+
+      grid.innerHTML = filtered.map(item => `
+        <article onclick="showToast('Viewing ${item.title} — ${item.ch}')" class="theme-card overflow-hidden flex flex-col justify-between cursor-pointer group">
+          <!-- Illustrated Cover Header -->
+          <div class="aspect-[3/4] relative p-3 flex flex-col justify-between overflow-hidden" style="background: ${item.coverBg};">
+            <div class="flex items-center justify-between">
+              <span class="theme-badge px-2 py-0.5 text-[10px] font-medium backdrop-blur-md bg-black/45 text-white border border-white/15">
+                ${item.genre}
+              </span>
+              ${
+                item.isNew
+                  ? `<span class="theme-badge px-1.5 py-0.5 text-[10px] font-bold" style="background: var(--accent-primary); color: var(--accent-text);">NEW</span>`
+                  : ''
+              }
+            </div>
+
+            <!-- Decorative Geometric Emblem -->
+            <div class="my-auto text-center text-3xl text-white/30 group-hover:scale-110 transition-transform duration-300 select-none">
+              ${item.symbol}
+            </div>
+
+            <div class="flex items-center justify-between text-[11px] text-white/90 font-medium">
+              <span>${item.ch}</span>
+              <span>★ ${item.rating}</span>
+            </div>
+          </div>
+
+          <!-- Card Footer -->
+          <div class="p-3 space-y-1">
+            <h4 class="theme-heading text-xs font-semibold line-clamp-1 group-hover:underline" style="color: var(--text-primary);">
+              ${item.title}
+            </h4>
+            <div class="flex items-center justify-between text-[11px] theme-text-muted">
+              <span>${item.status}</span>
+              <span class="theme-accent-text">Read →</span>
+            </div>
+          </div>
+        </article>
+      `).join('');
+    }
+
+    // =========================================================================
+    // 5. SIDE-BY-SIDE COMPARE MATRIX
+    // =========================================================================
+    function renderCompareMatrix() {
+      const grid = document.getElementById('compare-grid');
+      grid.innerHTML = THEMES.map(theme => `
+        <div
+          data-theme="${theme.id}"
+          onclick="selectTheme('${theme.id}')"
+          class="preview-stage rounded-2xl border border-zinc-800 hover:border-emerald-400/70 transition cursor-pointer p-5 flex flex-col justify-between gap-4 shadow-xl"
+        >
+          <div class="relative z-10 space-y-4">
+            <!-- Header -->
+            <div class="flex items-center justify-between border-b theme-divider pb-3">
+              <div>
+                <span class="text-[10px] uppercase tracking-widest theme-text-muted block">Option 0${theme.number}</span>
+                <h3 class="theme-display-title text-xl">${theme.name} — ${theme.subtitle}</h3>
+              </div>
+              <span class="theme-btn-primary px-3 py-1 text-[11px]">Inspect</span>
+            </div>
+
+            <!-- Mini Hero Preview Card -->
+            <div class="theme-card p-4 space-y-2.5" style="background-image: var(--hero-glow);">
+              <div class="flex items-center justify-between">
+                <span class="theme-badge px-2 py-0.5 text-[10px]" style="background: var(--accent-primary); color: var(--accent-text);">
+                  Featured
+                </span>
+                <span class="text-[11px] theme-text-muted">Ch. 219 Ready</span>
+              </div>
+              <div class="theme-display-title text-lg leading-snug">
+                Omniscient Reader’s Viewpoint
+              </div>
+              <p class="text-[11px] theme-text-secondary line-clamp-2">
+                ${theme.description}
+              </p>
+              <div class="pt-1 flex items-center gap-2">
+                <span class="theme-btn-primary px-3 py-1.5 text-[11px] inline-block">Continue Ch. 219</span>
+                <span class="theme-btn-secondary px-3 py-1.5 text-[11px] inline-block">Library</span>
+              </div>
+            </div>
+
+            <!-- Mini Card Row -->
+            <div class="grid grid-cols-2 gap-2.5">
+              <div class="theme-card p-2.5">
+                <div class="text-xs font-semibold truncate">Solo Leveling</div>
+                <div class="text-[10px] theme-text-muted mt-0.5">Ch. 41 • +3 New</div>
+              </div>
+              <div class="theme-card p-2.5">
+                <div class="text-xs font-semibold truncate">Tower of God</div>
+                <div class="text-[10px] theme-text-muted mt-0.5">Ch. 642 • Ongoing</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="relative z-10 pt-2 border-t theme-divider flex items-center justify-between text-[11px] theme-text-muted">
+            <span>${theme.fonts}</span>
+            <span>${theme.radius}</span>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function toggleCompareMode(forceState) {
+      isCompareMode = typeof forceState === 'boolean' ? forceState : !isCompareMode;
+      const singleEl = document.getElementById('single-preview-container');
+      const compareEl = document.getElementById('compare-container');
+      const labelEl = document.getElementById('compare-btn-label');
+
+      if (isCompareMode) {
+        renderCompareMatrix();
+        singleEl.classList.add('hidden');
+        compareEl.classList.remove('hidden');
+        labelEl.textContent = 'Back to Single Live View';
+      } else {
+        compareEl.classList.add('hidden');
+        singleEl.classList.remove('hidden');
+        labelEl.textContent = 'Compare All 6 Side-by-Side';
+      }
+    }
+
+    function setAppTab(tabName, btnEl) {
+      document.querySelectorAll('.app-tab-btn').forEach(btn => {
+        btn.style.background = 'transparent';
+        btn.style.color = 'var(--text-secondary)';
+      });
+      btnEl.style.background = 'var(--accent-primary)';
+      btnEl.style.color = 'var(--accent-text)';
+      showToast(`Switched view to ${tabName.charAt(0).toUpperCase() + tabName.slice(1)}`);
+    }
+
+    let toastTimer;
+    function showToast(msg) {
+      const box = document.getElementById('toast-box');
+      document.getElementById('toast-text').textContent = msg;
+      box.classList.remove('opacity-0', 'translate-y-2');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        box.classList.add('opacity-0', 'translate-y-2');
+      }, 2200);
+    }
+
+    // Keyboard shortcuts 1-6 for fast comparison
+    window.addEventListener('keydown', (e) => {
+      if (document.activeElement.tagName === 'INPUT') return;
+      const idx = parseInt(e.key, 10) - 1;
+      if (idx >= 0 && idx < THEMES.length) {
+        selectTheme(THEMES[idx].id);
+      }
+    });
+
+    // Boot
+    window.addEventListener('DOMContentLoaded', () => {
+      renderContinueShelf();
+      renderGenreFilters();
+      renderLibraryGrid();
+      selectTheme('penumbra');
+    });
+  </script>
+</body>
+</html>

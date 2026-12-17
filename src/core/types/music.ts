@@ -10,6 +10,9 @@ export type ProviderId =
   | 'audius'
   | 'openverse'
   | 'wikimedia'
+  | 'ccmixter'
+  | 'itunes'
+  | 'radiobrowser'
   | 'soundcloud'
   | 'youtube';
 
@@ -31,7 +34,16 @@ export type SearchScope = 'all' | 'tracks' | 'albums' | 'artists' | 'playlists';
 
 export type AppTheme = 'dark-violet' | 'dark-obsidian' | 'light';
 
-export type UiDesignMode = 'studio-stage' | 'editorial-vinyl' | 'liquid-glass';
+export type UiDesignMode =
+  | 'penumbra'
+  | 'marque'
+  | 'cairn'
+  | 'aether'
+  | 'lucidbloom'
+  | 'cirrus'
+  | 'studio-stage'
+  | 'editorial-vinyl'
+  | 'liquid-glass';
 
 export interface Track {
   readonly id: string;

@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { ArrowLeft, Clock, Play, Trash2 } from 'lucide-react';
 import {
   formatDuration,
-  getTrackById,
   useLibraryStore,
   useNavigationStore,
   usePlayerStore,
@@ -57,28 +56,26 @@ export function RecentlyPlayedScreen() {
         playedAt: string;
         durationPlayed: number;
         playCount: number;
-        playable: ReturnType<typeof getTrackById> | (typeof discoveredTracks)[number] | null;
+        playable: (typeof discoveredTracks)[number] | null;
       }
     >();
 
     for (const entry of listeningHistory) {
-      const catalogTrack = getTrackById(entry.trackId);
       const discovered = discoveredById.get(entry.trackId);
-      const rawTitle = entry.title ?? catalogTrack?.title ?? discovered?.title ?? entry.trackId;
+      const rawTitle = entry.title ?? discovered?.title ?? entry.trackId;
       const title = cleanDisplayTitle(rawTitle);
-      const artist = entry.artist ?? catalogTrack?.artist ?? discovered?.artist ?? 'Unknown Artist';
-      const album = entry.album ?? catalogTrack?.album ?? discovered?.album ?? null;
+      const artist = entry.artist ?? discovered?.artist ?? 'Unknown Artist';
+      const album = entry.album ?? discovered?.album ?? null;
       const canonicalId = computeCanonicalTrackId({
         id: entry.trackId,
-        canonicalId: catalogTrack?.canonicalId ?? discovered?.canonicalId,
+        canonicalId: discovered?.canonicalId,
         title,
         artist,
         album,
-        isrc: catalogTrack?.isrc ?? discovered?.isrc,
+        isrc: discovered?.isrc,
       });
 
-      const playable =
-        catalogTrack ?? discovered ?? discoveredByCanon.get(canonicalId) ?? null;
+      const playable = discovered ?? discoveredByCanon.get(canonicalId) ?? null;
 
       const existing = grouped.get(canonicalId);
       if (!existing) {
@@ -88,8 +85,7 @@ export function RecentlyPlayedScreen() {
           title,
           artist,
           album,
-          artworkUrl:
-            entry.artworkUrl ?? catalogTrack?.artworkUrl ?? discovered?.artworkUrl ?? null,
+          artworkUrl: entry.artworkUrl ?? discovered?.artworkUrl ?? null,
           playedAt: entry.playedAt,
           durationPlayed: entry.durationPlayed,
           playCount: 1,
@@ -99,8 +95,7 @@ export function RecentlyPlayedScreen() {
         existing.playCount += 1;
         existing.durationPlayed += entry.durationPlayed;
         if (!existing.artworkUrl) {
-          existing.artworkUrl =
-            entry.artworkUrl ?? catalogTrack?.artworkUrl ?? discovered?.artworkUrl ?? null;
+          existing.artworkUrl = entry.artworkUrl ?? discovered?.artworkUrl ?? null;
         }
         if (!existing.playable && playable) {
           existing.playable = playable;
