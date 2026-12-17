@@ -1,0 +1,6 @@
+{
+  "name": "Unified Music",
+  "description": "A monochrome obsidian music streaming and discovery platform uniting multiple legally accessible free music sources across Web and Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

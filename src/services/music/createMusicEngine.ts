@@ -1,0 +1,110 @@
+import { MusicEngine } from './core/MusicEngine';
+import { MusicRegistry } from './core/MusicRegistry';
+import {
+  loadServerProviderSettings,
+  type ProviderRuntimeSettings,
+} from './core/ProviderConfig';
+import { AudiusProvider } from './providers/audius/AudiusProvider';
+import { InternetArchiveProvider } from './providers/internet-archive/InternetArchiveProvider';
+import { JamendoProvider } from './providers/jamendo/JamendoProvider';
+import { MockProvider } from './providers/mock/MockProvider';
+import { OpenverseProvider } from './providers/openverse/OpenverseProvider';
+import { SoundCloudProvider } from './providers/soundcloud/SoundCloudProvider';
+import { WikimediaProvider } from './providers/wikimedia/WikimediaProvider';
+import { YouTubeProvider } from './providers/youtube/YouTubeProvider';
+
+export interface CreateMusicEngineOptions {
+  settings?: ProviderRuntimeSettings;
+  fetchFn?: typeof fetch;
+  enableCache?: boolean;
+}
+
+/**
+ * Factory assembling the MusicRegistry and MusicEngine with all modular provider adapters.
+ * Reads credentials strictly from server-side environment variables unless overridden for tests.
+ */
+export function createMusicEngine(options: CreateMusicEngineOptions = {}): {
+  engine: MusicEngine;
+  registry: MusicRegistry;
+} {
+  const settings = options.settings ?? loadServerProviderSettings();
+  const registry = new MusicRegistry();
+
+  registry.register(
+    new InternetArchiveProvider({
+      enabled: settings.enabledProviders.archive,
+      fetchFn: options.fetchFn,
+    }),
+    settings.enabledProviders.archive,
+  );
+
+  registry.register(
+    new AudiusProvider({
+      appName: settings.credentials.audiusAppName,
+      enabled: settings.enabledProviders.audius,
+      fetchFn: options.fetchFn,
+    }),
+    settings.enabledProviders.audius,
+  );
+
+  registry.register(
+    new OpenverseProvider({
+      clientId: settings.credentials.openverseClientId,
+      clientSecret: settings.credentials.openverseClientSecret,
+      enabled: settings.enabledProviders.openverse,
+      fetchFn: options.fetchFn,
+    }),
+    settings.enabledProviders.openverse,
+  );
+
+  registry.register(
+    new WikimediaProvider({
+      enabled: settings.enabledProviders.wikimedia,
+      fetchFn: options.fetchFn,
+    }),
+    settings.enabledProviders.wikimedia,
+  );
+
+  registry.register(
+    new JamendoProvider({
+      clientId: settings.credentials.jamendoClientId,
+      enabled: settings.enabledProviders.jamendo,
+      fetchFn: options.fetchFn,
+    }),
+    settings.enabledProviders.jamendo,
+  );
+
+  registry.register(
+    new YouTubeProvider({
+      apiKey: settings.credentials.youtubeApiKey,
+      enabled: settings.enabledProviders.youtube,
+      fetchFn: options.fetchFn,
+    }),
+    settings.enabledProviders.youtube,
+  );
+
+  registry.register(
+    new SoundCloudProvider({
+      clientId: settings.credentials.soundcloudClientId,
+      clientSecret: settings.credentials.soundcloudClientSecret,
+      enabled: settings.enabledProviders.soundcloud,
+      fetchFn: options.fetchFn,
+    }),
+    settings.enabledProviders.soundcloud,
+  );
+
+  registry.register(
+    new MockProvider({
+      enabled: settings.enabledProviders.mock,
+    }),
+    settings.enabledProviders.mock,
+  );
+
+  const engine = new MusicEngine(registry, {
+    defaultTimeoutMs: settings.defaultTimeoutMs,
+    cacheTtlMs: settings.cacheTtlMs,
+    enableCache: options.enableCache,
+  });
+
+  return { engine, registry };
+}

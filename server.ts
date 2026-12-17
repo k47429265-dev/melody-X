@@ -1,0 +1,678 @@
+import 'dotenv/config';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
+import { createMusicEngine } from './src/services/music/createMusicEngine';
+import { MusicEngineError } from './src/services/music/core/errors';
+import { UNAVAILABLE_RESEARCHED_PROVIDERS } from './src/services/music/core/ProviderConfig';
+import type {
+  MusicEntityType,
+  MusicProviderId,
+  UnifiedSearchSort,
+} from './src/services/music/core/types';
+import { serverLogger } from './src/services/monitoring/logger';
+import { InMemoryRateLimiter } from './src/services/monitoring/rateLimiter';
+import {
+  isOriginAllowed,
+  MAX_QUERY_LENGTH,
+  parseAllowedOrigins,
+  validateSafeEntityParams,
+} from './src/services/monitoring/serverSecurity';
+import {
+  fetchAuthorizedLyricsFromLrclib,
+  type LyricsLookupResult,
+} from './src/services/lyrics/LyricsService';
+import { validateAuthorizedDirectAudioUrl } from './src/services/playback/MediaUrlValidator';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const APP_VERSION = '1.1.1';
+
+const ALLOWED_PROVIDERS = new Set<MusicProviderId>([
+  'archive',
+  'audius',
+  'openverse',
+  'wikimedia',
+  'jamendo',
+  'youtube',
+  'soundcloud',
+  'mock',
+]);
+
+const ALLOWED_TYPES = new Set<MusicEntityType>(['track', 'album', 'artist']);
+
+const ALLOWED_SORTS = new Set<UnifiedSearchSort>([
+  'relevance',
+  'title',
+  'duration-asc',
+  'duration-desc',
+  'newest',
+]);
+
+const MIN_LIMIT = 1;
+const MAX_LIMIT = 30;
+const MIN_PAGE = 1;
+const MAX_PAGE = 20;
+
+function parseBoundedInt(
+  raw: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  if (typeof raw !== 'string' || !raw.trim()) return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(Math.max(parsed, min), max);
+}
+
+function parseProviderList(raw: unknown): MusicProviderId[] | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  const parsed = raw
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+
+  const valid: MusicProviderId[] = [];
+  for (const item of parsed) {
+    if (!ALLOWED_PROVIDERS.has(item as MusicProviderId)) {
+      throw new MusicEngineError({
+        code: 'INVALID_QUERY',
+        message: `Unsupported provider filter "${item}".`,
+      });
+    }
+    if (!valid.includes(item as MusicProviderId)) {
+      valid.push(item as MusicProviderId);
+    }
+  }
+  return valid.length > 0 ? valid : null;
+}
+
+function parseTypeList(raw: unknown): MusicEntityType[] {
+  if (typeof raw !== 'string' || !raw.trim()) {
+    return ['track', 'album', 'artist'];
+  }
+  const parsed = raw
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+
+  const valid: MusicEntityType[] = [];
+  for (const item of parsed) {
+    if (!ALLOWED_TYPES.has(item as MusicEntityType)) {
+      throw new MusicEngineError({
+        code: 'INVALID_QUERY',
+        message: `Unsupported entity type "${item}".`,
+      });
+    }
+    if (!valid.includes(item as MusicEntityType)) {
+      valid.push(item as MusicEntityType);
+    }
+  }
+  return valid.length > 0 ? valid : ['track', 'album', 'artist'];
+}
+
+function parseSort(raw: unknown): UnifiedSearchSort {
+  if (typeof raw !== 'string' || !raw.trim()) return 'relevance';
+  const normalized = raw.trim().toLowerCase() as UnifiedSearchSort;
+  if (!ALLOWED_SORTS.has(normalized)) {
+    throw new MusicEngineError({
+      code: 'INVALID_QUERY',
+      message: `Unsupported sort option "${normalized}".`,
+    });
+  }
+  return normalized;
+}
+
+function sendSafeError(res: express.Response, error: unknown): void {
+  if (error instanceof MusicEngineError) {
+    const status =
+      error.code === 'INVALID_QUERY'
+        ? 400
+        : error.code === 'PROVIDER_NOT_CONFIGURED'
+          ? 503
+          : error.code === 'RATE_LIMITED'
+            ? 429
+            : error.code === 'INVALID_CREDENTIALS'
+              ? 502
+              : 500;
+    res.status(status).json({
+      error: {
+        code: error.code,
+        message: error.message,
+      },
+    });
+    return;
+  }
+
+  serverLogger.error('app_error', 'Unhandled discovery API exception', {
+    error: error instanceof Error ? error.message : 'Unknown error',
+  });
+
+  res.status(500).json({
+    error: {
+      code: 'UNKNOWN_ERROR',
+      message: 'An unexpected error occurred while querying music providers.',
+    },
+  });
+}
+
+function createRateLimitMiddleware(
+  limiter: InMemoryRateLimiter,
+  routeGroup: string,
+): express.RequestHandler {
+  return (req, res, next) => {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const decision = limiter.check(`${routeGroup}:${clientIp}`);
+
+    res.setHeader('RateLimit-Limit', String(decision.limit));
+    res.setHeader('RateLimit-Remaining', String(decision.remaining));
+    res.setHeader('RateLimit-Reset', String(Math.ceil(decision.resetAtMs / 1000)));
+
+    if (!decision.allowed) {
+      res.setHeader('Retry-After', String(decision.retryAfterSec));
+      serverLogger.warn('rate_limit', 'Client exceeded API rate limit', {
+        routeGroup,
+        retryAfterSec: decision.retryAfterSec,
+      });
+      res.status(429).json({
+        error: {
+          code: 'RATE_LIMITED',
+          message: `Too many requests. Please wait ${decision.retryAfterSec}s before trying again.`,
+        },
+      });
+      return;
+    }
+
+    next();
+  };
+}
+
+async function startServer(): Promise<void> {
+  const app = express();
+  const isProd = process.env.NODE_ENV === 'production';
+
+  // Trust single reverse-proxy hop (Cloud Run, Render, Fly.io, Nginx) for accurate req.ip
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '64kb' }));
+
+  const allowedOrigins = parseAllowedOrigins(
+    process.env.ALLOWED_ORIGINS,
+    process.env.APP_URL,
+  );
+
+  // Baseline security headers for all responses
+  // Note: X-Frame-Options is omitted so embedded preview hosts remain functional
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    if (isProd) {
+      res.setHeader(
+        'Strict-Transport-Security',
+        'max-age=31536000; includeSubDomains',
+      );
+    }
+    next();
+  });
+
+  const { engine } = createMusicEngine();
+  const searchLimiter = new InMemoryRateLimiter({
+    windowMs: 60_000,
+    maxRequests: parseBoundedInt(process.env.API_SEARCH_RATE_LIMIT, 60, 10, 600),
+  });
+  const detailLimiter = new InMemoryRateLimiter({
+    windowMs: 60_000,
+    maxRequests: parseBoundedInt(process.env.API_DETAIL_RATE_LIMIT, 120, 20, 1000),
+  });
+
+  // Strict CORS, Cache-Control, and latency metrics for all /api/* routes
+  app.use('/api', (req, res, next) => {
+    const startMs = Date.now();
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Vary', 'Origin');
+
+    const originHeader = req.headers.origin;
+    const forwardedHost =
+      typeof req.headers['x-forwarded-host'] === 'string'
+        ? req.headers['x-forwarded-host'].split(',')[0]
+        : req.headers.host;
+
+    if (
+      !isOriginAllowed({
+        originHeader,
+        hostHeader: forwardedHost,
+        allowedOrigins,
+      })
+    ) {
+      res.status(403).json({
+        error: {
+          code: 'FORBIDDEN_ORIGIN',
+          message: 'Cross-origin API access from this origin is not permitted.',
+        },
+      });
+      return;
+    }
+
+    if (originHeader) {
+      res.setHeader('Access-Control-Allow-Origin', originHeader);
+      res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Accept, Content-Type');
+    }
+
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+
+    res.on('finish', () => {
+      serverLogger.recordHttpMetric({
+        route: req.path,
+        status: res.statusCode,
+        durationMs: Date.now() - startMs,
+        isSearch: req.path === '/music/search',
+      });
+    });
+
+    next();
+  });
+
+  app.get('/api/health', (_req, res) => {
+    const providers = engine.getProviders();
+    const health = engine.getProviderHealth();
+    const configuredCount = providers.filter(
+      (p) => p.enabled && p.id !== 'mock' && p.lifecycleStatus !== 'requires-credentials',
+    ).length;
+    const degradedCount = health.filter(
+      (h) =>
+        h.availabilityStatus === 'degraded' ||
+        h.availabilityStatus === 'unavailable' ||
+        h.availabilityStatus === 'rate-limited',
+    ).length;
+
+    res.json({
+      status: 'ok',
+      service: 'unified-music-discovery-engine',
+      version: APP_VERSION,
+      environment: isProd ? 'production' : 'development',
+      uptimeSec: Math.round(process.uptime()),
+      providers: {
+        total: providers.length,
+        configuredReal: configuredCount,
+        degradedOrDown: degradedCount,
+      },
+      metrics: serverLogger.getMetrics(),
+    });
+  });
+
+  app.get('/api/music/providers', (_req, res) => {
+    res.json({
+      providers: engine.getProviders(),
+      unavailableProviders: UNAVAILABLE_RESEARCHED_PROVIDERS,
+    });
+  });
+
+  app.get('/api/music/providers/health', (_req, res) => {
+    res.json({
+      checkedAt: new Date().toISOString(),
+      health: engine.getProviderHealth(),
+    });
+  });
+
+  app.get(
+    '/api/music/search',
+    createRateLimitMiddleware(searchLimiter, 'search'),
+    async (req, res) => {
+      const abortController = new AbortController();
+      res.on('close', () => {
+        if (!res.writableEnded) {
+          abortController.abort();
+        }
+      });
+
+      try {
+        const rawQuery = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+        if (rawQuery.length > MAX_QUERY_LENGTH) {
+          throw new MusicEngineError({
+            code: 'INVALID_QUERY',
+            message: `Search query must be ${MAX_QUERY_LENGTH} characters or fewer.`,
+          });
+        }
+
+        const providers = parseProviderList(req.query.providers);
+        const types = parseTypeList(req.query.types);
+        const sort = parseSort(req.query.sort);
+        const limit = parseBoundedInt(req.query.limit, 12, MIN_LIMIT, MAX_LIMIT);
+        const page = parseBoundedInt(req.query.page, 1, MIN_PAGE, MAX_PAGE);
+        const includeMockFallback = req.query.includeMockFallback === 'true';
+
+        const result = await engine.search({
+          query: rawQuery,
+          types,
+          providers: providers ?? undefined,
+          sort,
+          limit,
+          page,
+          includeMockFallback,
+          signal: abortController.signal,
+        });
+
+        const failedProviders = result.providerStatuses.filter(
+          (p) => p.status === 'error' || p.status === 'timeout' || p.status === 'rate-limited',
+        );
+        if (failedProviders.length > 0) {
+          serverLogger.warn('provider_failure', 'One or more providers failed during search', {
+            failedProviders: failedProviders.map((p) => ({
+              providerId: p.providerId,
+              status: p.status,
+              durationMs: p.durationMs,
+            })),
+            fromCache: result.fromCache,
+          });
+        }
+
+        res.json(result);
+      } catch (error) {
+        sendSafeError(res, error);
+      }
+    },
+  );
+
+  app.get(
+    '/api/music/track/:providerId/:id',
+    createRateLimitMiddleware(detailLimiter, 'detail'),
+    async (req, res) => {
+      try {
+        const { providerId, entityId } = validateSafeEntityParams(
+          req.params.providerId,
+          req.params.id,
+          ALLOWED_PROVIDERS,
+        );
+        const result = await engine.getTrack(providerId, entityId);
+        res.json(result);
+      } catch (error) {
+        sendSafeError(res, error);
+      }
+    },
+  );
+
+  app.get(
+    '/api/music/album/:providerId/:id',
+    createRateLimitMiddleware(detailLimiter, 'detail'),
+    async (req, res) => {
+      try {
+        const { providerId, entityId } = validateSafeEntityParams(
+          req.params.providerId,
+          req.params.id,
+          ALLOWED_PROVIDERS,
+        );
+        const result = await engine.getAlbum(providerId, entityId);
+        res.json(result);
+      } catch (error) {
+        sendSafeError(res, error);
+      }
+    },
+  );
+
+  app.get(
+    '/api/music/artist/:providerId/:id',
+    createRateLimitMiddleware(detailLimiter, 'detail'),
+    async (req, res) => {
+      try {
+        const { providerId, entityId } = validateSafeEntityParams(
+          req.params.providerId,
+          req.params.id,
+          ALLOWED_PROVIDERS,
+        );
+        const result = await engine.getArtist(providerId, entityId);
+        res.json(result);
+      } catch (error) {
+        sendSafeError(res, error);
+      }
+    },
+  );
+
+  const lyricsCache = new Map<string, { expiresAt: number; payload: LyricsLookupResult }>();
+  const LYRICS_CACHE_TTL_MS = 10 * 60_000;
+  const MAX_LYRICS_CACHE_SIZE = 200;
+
+  app.get(
+    '/api/lyrics',
+    createRateLimitMiddleware(detailLimiter, 'lyrics'),
+    async (req, res) => {
+      const title =
+        typeof req.query.title === 'string' ? req.query.title.trim().slice(0, 140) : '';
+      const artist =
+        typeof req.query.artist === 'string' ? req.query.artist.trim().slice(0, 140) : '';
+      const album =
+        typeof req.query.album === 'string' ? req.query.album.trim().slice(0, 140) : '';
+      const durationRaw =
+        typeof req.query.duration === 'string' ? Number.parseInt(req.query.duration, 10) : 0;
+      const durationSec =
+        Number.isFinite(durationRaw) && durationRaw > 0 && durationRaw < 14_400
+          ? durationRaw
+          : undefined;
+
+      if (!title || !artist) {
+        res.status(400).json({
+          error: {
+            code: 'INVALID_QUERY',
+            message: 'Both "title" and "artist" query parameters are required for lyrics lookup.',
+          },
+        });
+        return;
+      }
+
+      const cacheKey = `${title.toLowerCase()}::${artist.toLowerCase()}::${album.toLowerCase()}`;
+      const cached = lyricsCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        res.json(cached.payload);
+        return;
+      }
+
+      const payload = await fetchAuthorizedLyricsFromLrclib({
+        title,
+        artist,
+        album: album || undefined,
+        durationSec,
+      });
+
+      if (lyricsCache.size >= MAX_LYRICS_CACHE_SIZE) {
+        const oldestKey = lyricsCache.keys().next().value;
+        if (oldestKey) lyricsCache.delete(oldestKey);
+      }
+      lyricsCache.set(cacheKey, {
+        expiresAt: Date.now() + LYRICS_CACHE_TTL_MS,
+        payload,
+      });
+
+      res.json(payload);
+    },
+  );
+
+  // Authorized open-license offline audio fetch (strict allowlisted hosts only — blocks YouTube/SoundCloud/private IPs)
+  const ALLOWED_OFFLINE_PROVIDERS = new Set([
+    'internet-archive',
+    'jamendo',
+    'audius',
+    'openverse',
+    'wikimedia',
+  ]);
+  const MAX_OFFLINE_BYTES = 25 * 1024 * 1024; // 25 MB safety limit per track
+
+  app.get(
+    '/api/music/offline-stream',
+    createRateLimitMiddleware(detailLimiter, 'offline'),
+    async (req, res) => {
+      const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+      const rawProvider =
+        typeof req.query.provider === 'string' ? req.query.provider.trim().toLowerCase() : '';
+
+      if (!rawUrl || !ALLOWED_OFFLINE_PROVIDERS.has(rawProvider)) {
+        res.status(400).json({
+          error: {
+            code: 'OFFLINE_NOT_PERMITTED',
+            message:
+              'Offline download proxy only accepts allowlisted open-license direct audio providers.',
+          },
+        });
+        return;
+      }
+
+      const validatedUrl = validateAuthorizedDirectAudioUrl(
+        rawUrl,
+        rawProvider as 'internet-archive' | 'jamendo' | 'audius' | 'openverse' | 'wikimedia',
+      );
+      if (!validatedUrl) {
+        res.status(403).json({
+          error: {
+            code: 'OFFLINE_URL_REJECTED',
+            message: 'The requested audio URL is not on the authorized host allowlist.',
+          },
+        });
+        return;
+      }
+
+      try {
+        const upstream = await fetch(validatedUrl, {
+          headers: {
+            'User-Agent': 'UnifiedMusic/1.1 (Authorized Open-License Offline Cache)',
+          },
+          signal: AbortSignal.timeout(25_000),
+        });
+
+        if (!upstream.ok) {
+          res.status(502).json({
+            error: {
+              code: 'UPSTREAM_UNAVAILABLE',
+              message: `Provider returned HTTP ${upstream.status} while fetching authorized audio.`,
+            },
+          });
+          return;
+        }
+
+        const contentType = upstream.headers.get('content-type') || '';
+        if (
+          !contentType.toLowerCase().startsWith('audio/') &&
+          !contentType.toLowerCase().includes('octet-stream') &&
+          !contentType.toLowerCase().includes('ogg')
+        ) {
+          res.status(415).json({
+            error: {
+              code: 'UNSUPPORTED_MEDIA_TYPE',
+              message: 'Upstream resource did not return a valid audio content type.',
+            },
+          });
+          return;
+        }
+
+        const declaredLength = Number(upstream.headers.get('content-length') || '0');
+        if (declaredLength > MAX_OFFLINE_BYTES) {
+          res.status(413).json({
+            error: {
+              code: 'FILE_TOO_LARGE',
+              message: 'Audio file exceeds the 25 MB browser offline storage limit.',
+            },
+          });
+          return;
+        }
+
+        const buffer = Buffer.from(await upstream.arrayBuffer());
+        if (buffer.byteLength > MAX_OFFLINE_BYTES) {
+          res.status(413).json({
+            error: {
+              code: 'FILE_TOO_LARGE',
+              message: 'Audio file exceeds the 25 MB browser offline storage limit.',
+            },
+          });
+          return;
+        }
+
+        res.setHeader('Content-Type', contentType || 'audio/mpeg');
+        res.setHeader('Content-Length', String(buffer.byteLength));
+        res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+        res.send(buffer);
+      } catch {
+        res.status(502).json({
+          error: {
+            code: 'OFFLINE_FETCH_FAILED',
+            message: 'Failed to retrieve authorized audio stream for offline caching.',
+          },
+        });
+      }
+    },
+  );
+
+  // Return JSON 404 for unknown /api/* routes instead of falling through to SPA HTML
+  app.use('/api', (_req, res) => {
+    res.status(404).json({
+      error: {
+        code: 'NOT_FOUND',
+        message: 'Requested API endpoint does not exist.',
+      },
+    });
+  });
+
+  // Mount Vite middleware in development or serve static dist in production
+  if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true, hmr: false },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(
+      '/assets',
+      express.static(path.join(distDir, 'assets'), {
+        maxAge: '1y',
+        immutable: true,
+      }),
+    );
+    app.use(
+      express.static(distDir, {
+        maxAge: '1h',
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      }),
+    );
+    app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  const port = Number(process.env.PORT) || 3000;
+  const server = app.listen(port, '0.0.0.0', () => {
+    serverLogger.info('system', 'Unified Music server listening', {
+      port,
+      version: APP_VERSION,
+      environment: isProd ? 'production' : 'development',
+    });
+  });
+
+  const shutdown = (signal: string) => {
+    serverLogger.info('system', 'Received shutdown signal, closing HTTP server', {
+      signal,
+    });
+    server.close(() => {
+      process.exit(0);
+    });
+  };
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+}
+
+startServer().catch((err) => {
+  serverLogger.error('system', 'Failed to start Unified Music server', {
+    error: err instanceof Error ? err.message : String(err),
+  });
+  process.exit(1);
+});

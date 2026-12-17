@@ -1,0 +1,184 @@
+import type { AppTheme, ProviderId } from '../../core/types/music';
+
+/**
+ * Strongly typed Supabase database row definitions matching
+ * supabase/migrations/20261215000100_initial_schema.sql.
+ */
+
+export interface ProfileRow {
+  readonly id: string;
+  readonly username: string | null;
+  readonly display_name: string;
+  readonly avatar_url: string | null;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+export interface ProfileUpdateInput {
+  readonly username?: string | null;
+  readonly display_name?: string;
+  readonly avatar_url?: string | null;
+}
+
+export interface PlaylistRow {
+  readonly id: string;
+  readonly user_id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly artwork_url: string | null;
+  readonly is_public: boolean;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+export interface PlaylistTrackRow {
+  readonly id: string;
+  readonly playlist_id: string;
+  readonly track_id: string;
+  readonly provider_id: string;
+  readonly provider_track_id: string;
+  readonly position: number;
+  readonly added_at: string;
+}
+
+export interface FavoriteRow {
+  readonly id: string;
+  readonly user_id: string;
+  readonly track_id: string;
+  readonly provider_id: string;
+  readonly provider_track_id: string;
+  readonly created_at: string;
+}
+
+export interface SavedAlbumRow {
+  readonly id: string;
+  readonly user_id: string;
+  readonly album_id: string;
+  readonly provider_id: string;
+  readonly provider_album_id: string;
+  readonly created_at: string;
+}
+
+export interface FollowedArtistRow {
+  readonly id: string;
+  readonly user_id: string;
+  readonly artist_id: string;
+  readonly provider_id: string;
+  readonly provider_artist_id: string;
+  readonly created_at: string;
+}
+
+export interface ListeningHistoryRow {
+  readonly id: string;
+  readonly user_id: string;
+  readonly track_id: string;
+  readonly provider_id: string;
+  readonly provider_track_id: string;
+  readonly played_at: string;
+  readonly duration_played: number;
+}
+
+export interface UserPreferencesRow {
+  readonly user_id: string;
+  readonly theme: AppTheme;
+  readonly autoplay: boolean;
+  readonly default_volume: number;
+  readonly preferred_providers: string[];
+  readonly updated_at: string;
+}
+
+export interface ListeningHistoryEntry {
+  readonly id: string;
+  readonly trackId: string;
+  readonly providerId: ProviderId | string;
+  readonly providerTrackId: string;
+  readonly playedAt: string;
+  readonly durationPlayed: number;
+  readonly title?: string;
+  readonly artist?: string;
+  readonly album?: string;
+  readonly artworkUrl?: string | null;
+}
+
+export interface CloudPlaylistWithTracks {
+  readonly playlist: PlaylistRow;
+  readonly tracks: readonly PlaylistTrackRow[];
+}
+
+export interface CloudLibrarySnapshot {
+  readonly playlists: readonly CloudPlaylistWithTracks[];
+  readonly favorites: readonly FavoriteRow[];
+  readonly savedAlbums: readonly SavedAlbumRow[];
+  readonly followedArtists: readonly FollowedArtistRow[];
+  readonly listeningHistory: readonly ListeningHistoryRow[];
+  readonly preferences: UserPreferencesRow | null;
+}
+
+export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
+
+export type OfflineMutationType =
+  | 'favorite_add'
+  | 'favorite_remove'
+  | 'album_save'
+  | 'album_remove'
+  | 'artist_follow'
+  | 'artist_unfollow'
+  | 'playlist_upsert'
+  | 'playlist_delete'
+  | 'playlist_track_add'
+  | 'playlist_track_remove'
+  | 'playlist_track_reorder'
+  | 'history_batch'
+  | 'history_clear'
+  | 'preferences_upsert';
+
+export interface OfflineSyncMutation {
+  readonly id: string;
+  readonly userId: string;
+  readonly type: OfflineMutationType;
+  readonly payload: Record<string, unknown>;
+  readonly createdAt: string;
+  readonly attempts: number;
+}
+
+export interface GuestMigrationSelection {
+  readonly importPlaylists: boolean;
+  readonly importFavorites: boolean;
+  readonly importSavedAlbums: boolean;
+  readonly importFollowedArtists: boolean;
+  readonly importHistory: boolean;
+}
+
+export interface GuestMigrationSummary {
+  readonly playlistsCount: number;
+  readonly favoritesCount: number;
+  readonly savedAlbumsCount: number;
+  readonly followedArtistsCount: number;
+  readonly historyCount: number;
+  readonly hasMigratableData: boolean;
+}
+
+export interface GuestMigrationProgress {
+  readonly stage:
+    | 'preparing'
+    | 'playlists'
+    | 'favorites'
+    | 'albums'
+    | 'artists'
+    | 'history'
+    | 'completed'
+    | 'partial';
+  readonly completedSteps: number;
+  readonly totalSteps: number;
+  readonly message: string;
+}
+
+export interface GuestMigrationResult {
+  readonly playlistsImported: number;
+  readonly favoritesImported: number;
+  readonly savedAlbumsImported: number;
+  readonly followedArtistsImported: number;
+  readonly historyImported: number;
+  readonly skippedDuplicates: number;
+  readonly failures: readonly string[];
+}
