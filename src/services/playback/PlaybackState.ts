@@ -31,9 +31,10 @@ export interface PlaybackControlsCapability {
 }
 
 export interface ActiveEmbedConfig {
-  readonly providerId: 'youtube' | 'soundcloud' | 'archive';
+  readonly providerId: 'youtube' | 'soundcloud' | 'archive' | 'spotify';
   readonly embedUrl: string;
   readonly videoId?: string;
+  readonly spotifyTrackId?: string;
   readonly trackTitle: string;
   readonly sourceUrl: string | null;
 }
@@ -45,6 +46,9 @@ export interface ActiveEmbedConfig {
 export interface PlayableTrack extends Track {
   readonly providerTrackId?: string;
   readonly musicProviderId?: MusicProviderId;
+  readonly spotifyTrackId?: string;
+  readonly spotifyUri?: string;
+  readonly popularity?: number;
   readonly streamUrl?: string | null;
   readonly embedUrl?: string | null;
   readonly isPreviewOnly?: boolean;

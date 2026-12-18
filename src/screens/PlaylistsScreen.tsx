@@ -23,6 +23,7 @@ import { SectionHeader } from '../components/ui/SectionHeader';
 import { extractChartPlayableTracks } from '../services/music/charts/catalogLookup';
 import { useLatestCharts } from '../services/music/charts/useLatestCharts';
 import { useAuthStore } from '../features/authentication/authStore';
+import { SpotifyPlaylistsSection } from '../features/spotify/SpotifyPlaylistsSection';
 import {
   usePersonalizationStore,
   type SmartPlaylistRuleType,
@@ -332,6 +333,8 @@ export function PlaylistsScreen({ onCreatePlaylist }: PlaylistsScreenProps) {
           ))}
         </div>
       </section>
+
+      <SpotifyPlaylistsSection />
 
       {/* User-Created Playlists */}
       <section aria-labelledby="user-playlists-heading" className="space-y-4">

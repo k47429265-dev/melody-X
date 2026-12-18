@@ -1,4 +1,5 @@
 import type { ProviderId } from '../../core/types/music';
+import { validateSafeExternalPlaybackUrl } from './MediaUrlValidator';
 
 export type PlaybackErrorCode =
   | 'MEDIA_URL_INVALID'
@@ -57,7 +58,7 @@ export function createPlaybackError(input: {
     providerId: input.providerId,
     retryable: input.retryable ?? false,
     requiresUserGesture: input.requiresUserGesture,
-    externalUrl: input.externalUrl ?? null,
+    externalUrl: validateSafeExternalPlaybackUrl(input.externalUrl),
   };
 }
 

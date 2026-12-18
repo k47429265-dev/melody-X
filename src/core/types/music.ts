@@ -12,6 +12,8 @@ export type ProviderId =
   | 'wikimedia'
   | 'ccmixter'
   | 'radiobrowser'
+  | 'jiosaavn'
+  | 'spotify'
   | 'soundcloud'
   | 'youtube';
 

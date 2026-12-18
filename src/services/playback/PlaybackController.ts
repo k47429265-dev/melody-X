@@ -2,9 +2,11 @@ import { ArchivePlaybackAdapter } from '../playback-adapters/archive/ArchivePlay
 import { AudiusPlaybackAdapter } from '../playback-adapters/audius/AudiusPlaybackAdapter';
 import { DirectAudioAdapter } from '../playback-adapters/direct-audio/DirectAudioAdapter';
 import { JamendoPlaybackAdapter } from '../playback-adapters/jamendo/JamendoPlaybackAdapter';
+import { JioSaavnPlaybackAdapter } from '../playback-adapters/jiosaavn/JioSaavnPlaybackAdapter';
 import { DemoSimulationAdapter } from '../playback-adapters/mock/DemoSimulationAdapter';
 import { OpenversePlaybackAdapter } from '../playback-adapters/openverse/OpenversePlaybackAdapter';
 import { SoundCloudPlaybackAdapter } from '../playback-adapters/soundcloud/SoundCloudPlaybackAdapter';
+import { SpotifyPlaybackAdapter } from '../playback-adapters/spotify/SpotifyPlaybackAdapter';
 import { WikimediaPlaybackAdapter } from '../playback-adapters/wikimedia/WikimediaPlaybackAdapter';
 import { YouTubePlaybackAdapter } from '../playback-adapters/youtube/YouTubePlaybackAdapter';
 import { PlaybackManager } from './PlaybackManager';
@@ -15,10 +17,12 @@ export interface PlaybackControllerInstance {
   readonly manager: PlaybackManager;
   readonly registry: PlaybackRegistry;
   readonly youtubeAdapter: YouTubePlaybackAdapter;
+  readonly spotifyAdapter: SpotifyPlaybackAdapter;
   readonly soundcloudAdapter: SoundCloudPlaybackAdapter;
   readonly archiveAdapter: ArchivePlaybackAdapter;
   readonly jamendoAdapter: JamendoPlaybackAdapter;
   readonly audiusAdapter: AudiusPlaybackAdapter;
+  readonly jiosaavnAdapter: JioSaavnPlaybackAdapter;
   readonly openverseAdapter: OpenversePlaybackAdapter;
   readonly wikimediaAdapter: WikimediaPlaybackAdapter;
 }
@@ -40,9 +44,11 @@ export function createPlaybackController(options?: {
 
   const archiveAdapter = new ArchivePlaybackAdapter();
   const audiusAdapter = new AudiusPlaybackAdapter();
+  const jiosaavnAdapter = new JioSaavnPlaybackAdapter();
   const openverseAdapter = new OpenversePlaybackAdapter();
   const wikimediaAdapter = new WikimediaPlaybackAdapter();
   const jamendoAdapter = new JamendoPlaybackAdapter();
+  const spotifyAdapter = new SpotifyPlaybackAdapter();
   const youtubeAdapter = new YouTubePlaybackAdapter();
   const soundcloudAdapter = new SoundCloudPlaybackAdapter();
   const directAudioAdapter = new DirectAudioAdapter();
@@ -51,9 +57,11 @@ export function createPlaybackController(options?: {
   // Register provider-specific adapters first, followed by generic direct audio & mock fallback
   registry.register(archiveAdapter);
   registry.register(audiusAdapter);
+  registry.register(jiosaavnAdapter);
   registry.register(openverseAdapter);
   registry.register(wikimediaAdapter);
   registry.register(jamendoAdapter);
+  registry.register(spotifyAdapter);
   registry.register(youtubeAdapter);
   registry.register(soundcloudAdapter);
   registry.register(directAudioAdapter);
@@ -77,10 +85,12 @@ export function createPlaybackController(options?: {
     manager,
     registry,
     youtubeAdapter,
+    spotifyAdapter,
     soundcloudAdapter,
     archiveAdapter,
     jamendoAdapter,
     audiusAdapter,
+    jiosaavnAdapter,
     openverseAdapter,
     wikimediaAdapter,
   };

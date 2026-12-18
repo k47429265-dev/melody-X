@@ -7,6 +7,9 @@ export interface ProviderCredentialsConfig {
   readonly soundcloudClientSecret?: string;
   readonly openverseClientId?: string;
   readonly openverseClientSecret?: string;
+  readonly spotifyClientId?: string;
+  readonly spotifyClientSecret?: string;
+  readonly jiosaavnApiBaseUrl?: string;
   readonly audiusAppName?: string;
 }
 
@@ -19,10 +22,19 @@ export interface ProviderRuntimeSettings {
 }
 
 /**
- * Researched music platforms deliberately NOT integrated because they do not offer
- * an open public search/streaming API and scraping is strictly prohibited.
+ * Researched music platforms & tools deliberately NOT integrated because they lack
+ * an open public search/streaming API or perform unauthorized stream extraction.
  */
 export const UNAVAILABLE_RESEARCHED_PROVIDERS: readonly UnavailableProviderRecord[] = [
+  {
+    id: 'yt-dlp',
+    displayName: 'yt-dlp (Media Extraction)',
+    status: 'not-implemented',
+    reason:
+      'yt-dlp audio ripping/extraction is intentionally excluded. It cannot execute in serverless Node deployments, violates YouTube Terms of Service, and Melody X enforces non-extraction playback via official YouTube IFrame Embed, Spotify Web Playback SDK, and authorized direct-audio APIs (JioSaavn, Audius, Jamendo, Internet Archive).',
+    officialDocsUrl: 'https://developers.google.com/youtube/terms/api-services-terms-of-service',
+    licensingNote: 'Unauthorized stream extraction prohibited; official embedded players used instead.',
+  },
   {
     id: 'bandcamp',
     displayName: 'Bandcamp',
@@ -83,6 +95,9 @@ export function loadServerProviderSettings(): ProviderRuntimeSettings {
   const soundcloudClientSecret = readEnv('SOUNDCLOUD_CLIENT_SECRET');
   const openverseClientId = readEnv('OPENVERSE_CLIENT_ID');
   const openverseClientSecret = readEnv('OPENVERSE_CLIENT_SECRET');
+  const spotifyClientId = readEnv('SPOTIFY_CLIENT_ID');
+  const spotifyClientSecret = readEnv('SPOTIFY_CLIENT_SECRET');
+  const jiosaavnApiBaseUrl = readEnv('JIOSAAVN_API_BASE_URL');
   const audiusAppName = readEnv('AUDIUS_APP_NAME') ?? 'UnifiedMusic';
 
   return {
@@ -93,6 +108,8 @@ export function loadServerProviderSettings(): ProviderRuntimeSettings {
       wikimedia: true,
       ccmixter: true,
       radiobrowser: true,
+      jiosaavn: true,
+      spotify: true,
       jamendo: true,
       youtube: true,
       soundcloud: true,
@@ -108,6 +125,9 @@ export function loadServerProviderSettings(): ProviderRuntimeSettings {
       soundcloudClientSecret,
       openverseClientId,
       openverseClientSecret,
+      spotifyClientId,
+      spotifyClientSecret,
+      jiosaavnApiBaseUrl,
       audiusAppName,
     },
   };

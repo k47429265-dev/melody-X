@@ -156,7 +156,13 @@ export function parseAndValidateImportedPlaylistJson(
   let artworkUrl: string | null = null;
   if (typeof obj.artworkUrl === 'string' && obj.artworkUrl.trim()) {
     const trimmedArt = obj.artworkUrl.trim();
-    if (trimmedArt.startsWith('/src/assets/')) {
+    if (
+      trimmedArt.startsWith('/src/assets/') &&
+      !trimmedArt.includes('..') &&
+      !trimmedArt.includes('//') &&
+      !trimmedArt.includes('\\') &&
+      !/[\u0000-\u001f\u007f]/.test(trimmedArt)
+    ) {
       artworkUrl = trimmedArt;
     } else {
       try {

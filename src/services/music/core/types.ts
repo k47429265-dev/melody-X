@@ -13,6 +13,8 @@ export type MusicProviderId =
   | 'wikimedia'
   | 'ccmixter'
   | 'radiobrowser'
+  | 'jiosaavn'
+  | 'spotify'
   | 'youtube'
   | 'soundcloud'
   | 'mock';

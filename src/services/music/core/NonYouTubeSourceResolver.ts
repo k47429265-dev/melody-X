@@ -1,6 +1,7 @@
 import {
   buildOfficialArchiveEmbedUrl,
   buildOfficialSoundCloudEmbedUrl,
+  isPrivateHost,
   validateAuthorizedDirectAudioUrl,
   validateSafePublicHttpsAudioUrl,
 } from '../../playback/MediaUrlValidator.ts';
@@ -21,6 +22,7 @@ import type { MusicProviderId, UnifiedTrack } from './types.ts';
 export const NON_YOUTUBE_PLAYABLE_PROVIDERS: readonly MusicProviderId[] = [
   'jamendo',
   'audius',
+  'jiosaavn',
   'archive',
   'openverse',
   'wikimedia',
@@ -34,6 +36,7 @@ const DIRECT_AUDIO_ALLOWLISTED_PROVIDERS = new Set<string>([
   'internet-archive',
   'jamendo',
   'audius',
+  'jiosaavn',
   'openverse',
   'wikimedia',
   'ccmixter',
@@ -63,6 +66,7 @@ function normalizeProviderForAllowlist(
   | 'internet-archive'
   | 'jamendo'
   | 'audius'
+  | 'jiosaavn'
   | 'openverse'
   | 'wikimedia'
   | 'ccmixter'
@@ -72,6 +76,7 @@ function normalizeProviderForAllowlist(
   if (
     lower === 'jamendo' ||
     lower === 'audius' ||
+    lower === 'jiosaavn' ||
     lower === 'openverse' ||
     lower === 'wikimedia' ||
     lower === 'ccmixter'
@@ -111,9 +116,104 @@ export function validateProviderAudioOrEmbedUrl(params: {
   return null;
 }
 
+const REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
+
+export interface SafeRedirectFetchOptions {
+  readonly url: string;
+  readonly method: 'HEAD' | 'GET';
+  readonly headers?: Record<string, string>;
+  readonly fetchFn?: typeof fetch;
+  readonly signal?: AbortSignal;
+  readonly maxRedirects?: number;
+  readonly requireHttps?: boolean;
+}
+
+/**
+ * Fetches an external media URL while manually validating every HTTP redirect hop
+ * against private/loopback/metadata IPs, embedded credentials, and protocol downgrades.
+ */
+export async function fetchWithSafeRedirects(
+  options: SafeRedirectFetchOptions,
+): Promise<{ readonly response: Response; readonly finalUrl: string }> {
+  const fetchFn = options.fetchFn ?? fetch;
+  const maxRedirects = options.maxRedirects ?? 3;
+  const requireHttps = options.requireHttps ?? true;
+
+  let currentUrl = options.url;
+  let currentMethod = options.method;
+
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    let parsed: URL;
+    try {
+      parsed = new URL(currentUrl);
+    } catch {
+      throw new Error('Blocked invalid media URL.');
+    }
+
+    if (requireHttps ? parsed.protocol !== 'https:' : parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw new Error('Blocked insecure redirect protocol.');
+    }
+    if (parsed.username || parsed.password) {
+      throw new Error('Blocked URL containing embedded credentials.');
+    }
+    if (isPrivateHost(parsed.hostname)) {
+      throw new Error('Blocked redirect to private, loopback, or internal host.');
+    }
+
+    const response = await fetchFn(parsed.toString(), {
+      method: currentMethod,
+      headers: options.headers,
+      redirect: 'manual',
+      signal: options.signal,
+    });
+
+    if (!REDIRECT_STATUS_CODES.has(response.status)) {
+      return { response, finalUrl: parsed.toString() };
+    }
+
+    const location = response.headers.get('location');
+    await response.body?.cancel().catch(() => {});
+
+    if (!location) {
+      return { response, finalUrl: parsed.toString() };
+    }
+    if (hop === maxRedirects) {
+      throw new Error('Exceeded maximum safe redirect limit.');
+    }
+
+    let nextUrl: URL;
+    try {
+      nextUrl = new URL(location, parsed);
+    } catch {
+      throw new Error('Blocked malformed redirect Location header.');
+    }
+
+    if (
+      requireHttps
+        ? nextUrl.protocol !== 'https:'
+        : nextUrl.protocol !== 'https:' && nextUrl.protocol !== 'http:'
+    ) {
+      throw new Error('Blocked insecure redirect target protocol.');
+    }
+    if (nextUrl.username || nextUrl.password) {
+      throw new Error('Blocked redirect target with embedded credentials.');
+    }
+    if (isPrivateHost(nextUrl.hostname)) {
+      throw new Error('Blocked redirect target pointing to private or local host.');
+    }
+
+    if (response.status === 303 && currentMethod === 'HEAD') {
+      currentMethod = 'GET';
+    }
+    currentUrl = nextUrl.toString();
+  }
+
+  throw new Error('Exceeded maximum safe redirect limit.');
+}
+
 /**
  * Verifies that an authorized direct-audio URL actually resolves and serves audio
- * (handling expired tokens, 403/404/410 responses, and HTML error pages).
+ * (handling expired tokens, 403/404/410 responses, HTML error pages, and unsafe redirects).
  */
 export async function verifyAudioStreamAccessible(params: {
   readonly url: string;
@@ -173,29 +273,39 @@ export async function verifyAudioStreamAccessible(params: {
 
   let result: StreamVerificationResult;
   try {
-    let response = await fetchFn(validatedUrl, {
+    let { response } = await fetchWithSafeRedirects({
+      url: validatedUrl,
       method: 'HEAD',
       headers: {
         'User-Agent': 'MelodyX/1.0 (Stream Playability Check)',
       },
-      redirect: 'follow',
+      fetchFn,
       signal,
+      maxRedirects: 3,
+      requireHttps: true,
     });
 
     // Some audio CDNs reject HEAD (405/403) while allowing byte-range GET
     if (response.status === 405 || response.status === 403 || response.status === 501) {
-      response = await fetchFn(validatedUrl, {
+      await response.body?.cancel().catch(() => {});
+      const getAttempt = await fetchWithSafeRedirects({
+        url: validatedUrl,
         method: 'GET',
         headers: {
           Range: 'bytes=0-1',
           'User-Agent': 'MelodyX/1.0 (Stream Playability Check)',
         },
-        redirect: 'follow',
+        fetchFn,
         signal,
+        maxRedirects: 3,
+        requireHttps: true,
       });
+      response = getAttempt.response;
     }
 
     const contentType = response.headers.get('content-type') ?? '';
+    await response.body?.cancel().catch(() => {});
+
     if (response.ok || response.status === 206) {
       if (!isAudioContentType(contentType)) {
         result = {

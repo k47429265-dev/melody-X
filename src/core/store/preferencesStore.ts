@@ -7,9 +7,10 @@ import type { UserPreferencesRow } from '../../services/supabase/types';
 export type LayoutDensity = 'comfortable' | 'compact';
 
 const STORAGE_KEY = 'unified_music_guest_prefs_v2';
-const FREE_SOURCES_MIGRATED_KEY = 'unified_music_free_sources_migrated_v2';
+const FREE_SOURCES_MIGRATED_KEY = 'unified_music_free_sources_migrated_v3';
 
 const FREE_ZERO_KEY_PROVIDERS: readonly string[] = [
+  'jiosaavn',
   'audius',
   'openverse',
   'wikimedia',
@@ -18,6 +19,8 @@ const FREE_ZERO_KEY_PROVIDERS: readonly string[] = [
 ];
 
 export const DEFAULT_PREFERRED_PROVIDERS: readonly string[] = [
+  'jiosaavn',
+  'spotify',
   'internet-archive',
   'audius',
   'openverse',

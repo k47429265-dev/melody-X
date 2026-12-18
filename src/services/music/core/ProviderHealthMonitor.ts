@@ -1,3 +1,4 @@
+import { redactSensitiveString } from '../../monitoring/logger.ts';
 import type {
   MusicErrorCode,
   MusicProviderId,
@@ -90,7 +91,7 @@ export class ProviderHealthMonitor {
     rec.failureCount += 1;
     rec.consecutiveFailures += 1;
     rec.lastErrorCode = options.errorCode;
-    rec.lastErrorMessage = options.errorMessage.slice(0, 240);
+    rec.lastErrorMessage = redactSensitiveString(options.errorMessage).slice(0, 240);
 
     if (options.errorCode === 'RATE_LIMITED') {
       const waitSec = Math.min(Math.max(options.retryAfterSec ?? 60, 5), 3600);

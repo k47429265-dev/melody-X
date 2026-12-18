@@ -68,6 +68,7 @@ export function MiniPlayer() {
   if (!currentTrack) return null;
 
   const safeExternalEmbedUrl = validateSafeExternalPlaybackUrl(activeEmbed?.sourceUrl);
+  const safeErrorExternalUrl = validateSafeExternalPlaybackUrl(error?.externalUrl);
 
   const isFavorite = favoriteTrackIds.includes(currentTrack.id);
   const effectiveDuration = durationSec > 0 ? durationSec : currentTrack.durationSec;
@@ -127,9 +128,9 @@ export function MiniPlayer() {
                 <span>{error.requiresUserGesture ? 'Play Now' : 'Retry'}</span>
               </button>
             )}
-            {error.externalUrl && (
+            {safeErrorExternalUrl && (
               <a
-                href={error.externalUrl}
+                href={safeErrorExternalUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 rounded-md border border-amber-400/40 px-2 py-0.5 text-[11px] font-medium text-amber-100 hover:bg-amber-500/20"

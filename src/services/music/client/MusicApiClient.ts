@@ -476,4 +476,146 @@ export const musicApiClient = {
       return { playable: true };
     }
   },
+
+  async getSpotifyAuthStatus(signal?: AbortSignal): Promise<{
+    readonly connected: boolean;
+    readonly configured: boolean;
+    readonly callbackUrl: string;
+    readonly user: {
+      readonly id: string;
+      readonly displayName: string;
+      readonly product: string;
+      readonly isPremium: boolean;
+      readonly country: string | null;
+    } | null;
+  }> {
+    const response = await fetch(buildApiUrl('/api/auth/status').toString(), {
+      method: 'GET',
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+      signal,
+    });
+    return parseApiJsonResponse(response, 'Spotify auth status');
+  },
+
+  async getSpotifyAuthUrl(): Promise<{
+    readonly url: string;
+    readonly callbackUrl: string;
+  }> {
+    const response = await fetch(buildApiUrl('/api/auth/url').toString(), {
+      method: 'GET',
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+    });
+    return parseApiJsonResponse(response, 'Spotify authorization URL');
+  },
+
+  async logoutSpotify(): Promise<void> {
+    const response = await fetch(buildApiUrl('/api/auth/logout').toString(), {
+      method: 'POST',
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+    });
+    await parseApiJsonResponse<{ ok: boolean }>(response, 'Spotify disconnect');
+  },
+
+  async getSpotifySdkToken(signal?: AbortSignal): Promise<{
+    readonly accessToken: string;
+    readonly expiresAtMs: number;
+    readonly isPremium: boolean;
+  } | null> {
+    try {
+      const response = await fetch(buildApiUrl('/api/spotify/sdk-token').toString(), {
+        method: 'GET',
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+        signal,
+      });
+      if (response.status === 401 || response.status === 403) {
+        return null;
+      }
+      if (!response.ok) return null;
+      const data = (await response.json()) as {
+        accessToken?: string;
+        expiresAtMs?: number;
+        isPremium?: boolean;
+      };
+      if (!data.accessToken) return null;
+      return {
+        accessToken: data.accessToken,
+        expiresAtMs: data.expiresAtMs ?? Date.now() + 300_000,
+        isPremium: Boolean(data.isPremium),
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  async playSpotifyTrack(params: {
+    deviceId: string;
+    trackUri: string;
+    positionMs?: number;
+  }): Promise<void> {
+    const response = await fetch(buildApiUrl('/api/spotify/play').toString(), {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(params),
+    });
+    await parseApiJsonResponse<{ ok: boolean }>(response, 'Spotify playback trigger');
+  },
+
+  async getSpotifyAudioFeatures(
+    trackId: string,
+    signal?: AbortSignal,
+  ): Promise<
+    import('../providers/spotify/spotify.types').SpotifyAudioFeaturesResult
+  > {
+    const cleanId = trackId.replace(/^spotify:track:/, '').trim();
+    const response = await fetch(
+      buildApiUrl(`/api/spotify/features/${encodeURIComponent(cleanId)}`).toString(),
+      {
+        method: 'GET',
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+        signal,
+      },
+    );
+    return parseApiJsonResponse(response, 'Spotify audio features');
+  },
+
+  async getUserSpotifyPlaylists(signal?: AbortSignal): Promise<{
+    readonly playlists: readonly import('../providers/spotify/SpotifyProvider').NormalizedSpotifyPlaylistSummary[];
+  }> {
+    const response = await fetch(buildApiUrl('/api/spotify/playlists').toString(), {
+      method: 'GET',
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+      signal,
+    });
+    return parseApiJsonResponse(response, 'Spotify playlists');
+  },
+
+  async getSpotifyPlaylistDetail(
+    playlistIdOrUrl: string,
+    signal?: AbortSignal,
+  ): Promise<{
+    readonly playlist: import('../providers/spotify/SpotifyProvider').NormalizedSpotifyPlaylistDetail;
+  }> {
+    const response = await fetch(
+      buildApiUrl(
+        `/api/spotify/playlists/${encodeURIComponent(playlistIdOrUrl.trim())}`,
+      ).toString(),
+      {
+        method: 'GET',
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+        signal,
+      },
+    );
+    return parseApiJsonResponse(response, 'Spotify playlist details');
+  },
 };

@@ -110,6 +110,18 @@ function mapUnifiedFallbackToPlayableTrack(
     durationSec: baseTrack.durationSec > 0 ? baseTrack.durationSec : resolved.duration ?? 0,
     artworkUrl: baseTrack.artworkUrl ?? resolved.artworkUrl,
     isPreviewOnly: isResolvedPreview,
+    spotifyTrackId:
+      typeof resolved.metadata.spotifyId === 'string'
+        ? resolved.metadata.spotifyId
+        : baseTrack.spotifyTrackId,
+    spotifyUri:
+      typeof resolved.metadata.spotifyUri === 'string'
+        ? resolved.metadata.spotifyUri
+        : baseTrack.spotifyUri,
+    popularity:
+      typeof resolved.metadata.popularity === 'number'
+        ? resolved.metadata.popularity
+        : baseTrack.popularity,
     availabilityStatus:
       resolved.availability === 'mock'
         ? 'placeholder'
@@ -410,12 +422,15 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       status: snap.status,
     });
 
-    // When playback falls back to YouTube, automatically show the embedded YouTube player
-    // inside the ExpandedPlayer stage instead of displaying an unprompted floating window.
-    if (snap.activeEmbed?.providerId === 'youtube') {
-      const ytKey = `${snap.currentTrack?.id ?? ''}:${snap.activeEmbed.videoId ?? ''}`;
-      if (ytKey !== lastAutoOpenedYouTubeKey) {
-        lastAutoOpenedYouTubeKey = ytKey;
+    // When playback uses an official YouTube or Spotify embed, automatically show the
+    // integrated stage inside ExpandedPlayer instead of an unprompted floating window.
+    if (
+      snap.activeEmbed?.providerId === 'youtube' ||
+      snap.activeEmbed?.providerId === 'spotify'
+    ) {
+      const embedKey = `${snap.currentTrack?.id ?? ''}:${snap.activeEmbed.videoId ?? snap.activeEmbed.spotifyTrackId ?? ''}`;
+      if (embedKey !== lastAutoOpenedYouTubeKey) {
+        lastAutoOpenedYouTubeKey = embedKey;
         useNavigationStore.getState().setExpandedPlayerOpen(true);
       }
     } else {

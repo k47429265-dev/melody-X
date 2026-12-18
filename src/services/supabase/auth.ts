@@ -1,4 +1,5 @@
 import type { AuthChangeEvent, Session, User } from '@supabase/supabase-js';
+import { isPrivateHost } from '../playback/MediaUrlValidator';
 import { getSupabaseClient, resolveAuthRedirectUrl } from './client';
 import { normalizeSupabaseError, SupabaseServiceError } from './errors';
 
@@ -62,28 +63,11 @@ export function validateSafeAvatarUrl(raw: string | null | undefined): string | 
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
       throw new Error('Invalid protocol');
     }
-    const host = parsed.hostname.toLowerCase();
-    const is172Private = /^172\.(1[6-9]|2\d|3[0-1])\./.test(host);
-    if (
-      host === 'localhost' ||
-      host === '0.0.0.0' ||
-      host.endsWith('.local') ||
-      host.endsWith('.internal') ||
-      host.startsWith('127.') ||
-      host.startsWith('10.') ||
-      host.startsWith('192.168.') ||
-      host.startsWith('169.254.') ||
-      is172Private ||
-      host === '::1' ||
-      host === '[::1]' ||
-      host.startsWith('fc') ||
-      host.startsWith('fd') ||
-      host.startsWith('fe80:') ||
-      host.startsWith('[fc') ||
-      host.startsWith('[fd') ||
-      host.startsWith('[fe80:')
-    ) {
-      throw new Error('Disallowed local host');
+    if (parsed.username || parsed.password) {
+      throw new Error('Credentials are not allowed in avatar URLs');
+    }
+    if (isPrivateHost(parsed.hostname)) {
+      throw new Error('Disallowed local or private host');
     }
     return parsed.toString();
   } catch {

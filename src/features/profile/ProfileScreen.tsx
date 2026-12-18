@@ -10,6 +10,7 @@ import {
   User as UserIcon,
 } from 'lucide-react';
 import { useNavigationStore } from '../../core';
+import { validateSafeExternalPlaybackUrl } from '../../services/playback/MediaUrlValidator';
 import { useAuthStore } from '../authentication/authStore';
 import { ProtectedAccountGate } from '../authentication/ProtectedAccountGate';
 
@@ -34,6 +35,7 @@ export function ProfileScreen() {
   const [username, setUsername] = useState(profile?.username ?? '');
   const [avatarUrl, setAvatarUrl] = useState(profile?.avatar_url ?? '');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const safePreviewAvatarUrl = validateSafeExternalPlaybackUrl(avatarUrl);
 
   useEffect(() => {
     setDisplayName(profile?.display_name ?? '');
@@ -106,10 +108,11 @@ export function ProfileScreen() {
           >
             <div className="flex flex-wrap items-center gap-4 border-b border-[var(--border-subtle)] pb-5">
               <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-canvas)]">
-                {/^https?:\/\//i.test(avatarUrl.trim()) ? (
+                {safePreviewAvatarUrl ? (
                   <img
-                    src={avatarUrl.trim()}
+                    src={safePreviewAvatarUrl}
                     alt={displayName || 'Profile avatar'}
+                    referrerPolicy="no-referrer"
                     className="h-full w-full object-cover"
                   />
                 ) : (

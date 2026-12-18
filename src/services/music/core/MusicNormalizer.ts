@@ -29,14 +29,20 @@ export function buildUnifiedId(
 export function sanitizeExternalUrl(rawUrl: unknown): string | null {
   if (typeof rawUrl !== 'string') return null;
   const trimmed = rawUrl.trim();
-  if (!trimmed) return null;
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
 
   if (trimmed.startsWith('/src/assets/')) {
+    if (trimmed.includes('..') || trimmed.includes('//') || trimmed.includes('\\')) {
+      return null;
+    }
     return trimmed;
   }
 
   try {
     const parsed = new URL(trimmed);
+    if (parsed.username || parsed.password) {
+      return null;
+    }
     if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
       return parsed.toString();
     }

@@ -380,6 +380,13 @@ export function EmbeddedPlayerHost() {
           allow="autoplay"
           className="h-full w-full border-0"
         />
+      ) : activeEmbed.providerId === 'spotify' ? (
+        <iframe
+          title={activeTrackTitle}
+          src={activeEmbed.embedUrl}
+          allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+          className="h-full w-full border-0"
+        />
       ) : (
         <iframe
           title={activeTrackTitle}

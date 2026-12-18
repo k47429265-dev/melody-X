@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+import cookieParser from 'cookie-parser';
 import express from 'express';
 import {
   fetchAuthorizedLyricsFromLrclib,
@@ -14,7 +16,10 @@ import {
 import { LatestSongsReferenceService } from '../services/music/charts/LatestSongsReferenceService.ts';
 import { MusicEngineError } from '../services/music/core/errors.ts';
 import type { MusicEngine } from '../services/music/core/MusicEngine.ts';
-import { UNAVAILABLE_RESEARCHED_PROVIDERS } from '../services/music/core/ProviderConfig.ts';
+import {
+  loadServerProviderSettings,
+  UNAVAILABLE_RESEARCHED_PROVIDERS,
+} from '../services/music/core/ProviderConfig.ts';
 import type {
   MusicEntityType,
   MusicProviderId,
@@ -23,22 +28,47 @@ import type {
 } from '../services/music/core/types.ts';
 import { createMusicEngine } from '../services/music/createMusicEngine.ts';
 import {
+  fetchWithSafeRedirects,
   resolveBestNonYouTubePlayableTrack,
   verifyAudioStreamAccessible,
 } from '../services/music/core/NonYouTubeSourceResolver.ts';
+import { SpotifyProvider } from '../services/music/providers/spotify/SpotifyProvider.ts';
 import { findBestYouTubeEmbedForTrack } from '../services/music/providers/youtube/YouTubePublicDiscovery.ts';
-import { validateAuthorizedDirectAudioUrl } from '../services/playback/MediaUrlValidator.ts';
+import {
+  isValidSpotifyBase62Id,
+  validateAuthorizedDirectAudioUrl,
+} from '../services/playback/MediaUrlValidator.ts';
+import {
+  buildSpotifyAuthorizeUrl,
+  consumeOAuthState,
+  createOAuthState,
+  deleteSpotifySession,
+  exchangeSpotifyCodeForSession,
+  extractSpotifyPlaylistId,
+  getSessionCookieOptions,
+  getSpotifyRedirectUri,
+  getStateCookieOptions,
+  getValidSpotifySession,
+  isAllowedOAuthMutationOrigin,
+  renderOAuthCallbackHtml,
+  SESSION_COOKIE_NAME,
+  SESSION_TTL_MS,
+  SPOTIFY_PLAYER_PLAY_URL,
+  STATE_COOKIE_NAME,
+} from './spotifyOAuth.ts';
 
 export const APP_VERSION = '1.0.0';
 
 const ALLOWED_PROVIDERS = new Set<MusicProviderId>([
   'archive',
   'audius',
+  'jiosaavn',
   'openverse',
   'wikimedia',
   'ccmixter',
   'radiobrowser',
   'jamendo',
+  'spotify',
   'youtube',
   'soundcloud',
   'mock',
@@ -61,6 +91,8 @@ const MAX_PAGE = 20;
 
 export interface CreateApiAppOptions {
   readonly engine?: MusicEngine;
+  readonly spotifyProvider?: SpotifyProvider;
+  readonly oauthFetchFn?: typeof fetch;
   readonly latestSongsService?: LatestSongsReferenceService;
   readonly resolveFullSourceTrack?: typeof findBestYouTubeEmbedForTrack;
   readonly isProduction?: boolean;
@@ -225,6 +257,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(express.json({ limit: '64kb' }));
+  app.use(cookieParser());
 
   const allowedOrigins =
     options.allowedOriginsOverride ??
@@ -249,7 +282,20 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     next();
   });
 
-  const engine = options.engine ?? createMusicEngine().engine;
+  const created = options.engine ? null : createMusicEngine();
+  const engine = options.engine ?? created!.engine;
+  const serverSettings = loadServerProviderSettings();
+  const oauthFetchFn = options.oauthFetchFn ?? fetch;
+  const registeredSpotify = created?.registry.get('spotify');
+  const spotifyProvider =
+    options.spotifyProvider ??
+    (registeredSpotify instanceof SpotifyProvider
+      ? registeredSpotify
+      : new SpotifyProvider({
+          clientId: serverSettings.credentials.spotifyClientId,
+          clientSecret: serverSettings.credentials.spotifyClientSecret,
+          fetchFn: oauthFetchFn,
+        }));
   const latestSongsService =
     options.latestSongsService ?? new LatestSongsReferenceService();
 
@@ -264,6 +310,75 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     maxRequests:
       options.detailRateLimit ??
       parseBoundedInt(process.env.API_DETAIL_RATE_LIMIT, 120, 20, 1000),
+  });
+
+  // OAuth callback route MUST be registered before /api CORS middleware
+  // and handle both /auth/callback and /auth/callback/ with minimal popup HTML
+  app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const oauthError = typeof req.query['error'] === 'string' ? req.query['error'] : undefined;
+    const code = typeof req.query['code'] === 'string' ? req.query['code'] : undefined;
+    const state = typeof req.query['state'] === 'string' ? req.query['state'] : undefined;
+    const stateNonce = req.cookies?.[STATE_COOKIE_NAME] as string | undefined;
+
+    res.clearCookie(STATE_COOKIE_NAME, getStateCookieOptions());
+
+    if (oauthError || !code || !consumeOAuthState(state, stateNonce)) {
+      res
+        .status(400)
+        .type('html')
+        .send(
+          renderOAuthCallbackHtml(
+            false,
+            oauthError || 'Invalid or expired Spotify authorization state.',
+          ),
+        );
+      return;
+    }
+
+    const clientId = process.env['SPOTIFY_CLIENT_ID']?.trim();
+    const clientSecret = process.env['SPOTIFY_CLIENT_SECRET']?.trim();
+    if (!clientId || !clientSecret) {
+      res
+        .status(500)
+        .type('html')
+        .send(
+          renderOAuthCallbackHtml(
+            false,
+            'SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET are not configured on the server.',
+          ),
+        );
+      return;
+    }
+
+    try {
+      const session = await exchangeSpotifyCodeForSession({
+        code,
+        clientId,
+        clientSecret,
+        fetchFn: oauthFetchFn,
+      });
+
+      res.cookie(SESSION_COOKIE_NAME, session.sessionId, {
+        ...getSessionCookieOptions(),
+        maxAge: SESSION_TTL_MS,
+      });
+      res.status(200).type('html').send(renderOAuthCallbackHtml(true));
+    } catch (err) {
+      serverLogger.warn('provider_failure', 'Spotify OAuth code exchange failed', {
+        error: err instanceof Error ? err.message : 'Unknown error',
+      });
+      // Avoid 502/503/504 because AI Studio's reverse proxy intercepts those with warmup HTML
+      res
+        .status(500)
+        .type('html')
+        .send(
+          renderOAuthCallbackHtml(
+            false,
+            err instanceof Error ? err.message : 'Spotify token exchange failed.',
+          ),
+        );
+    }
   });
 
   // Strict CORS, Cache-Control, and latency metrics for all /api/* routes
@@ -296,8 +411,9 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
 
     if (originHeader) {
       res.setHeader('Access-Control-Allow-Origin', originHeader);
-      res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Accept, Content-Type');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
     }
 
     if (req.method === 'OPTIONS') {
@@ -317,48 +433,359 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     next();
   });
 
-  app.get('/api/health', (_req, res) => {
-    const providers = engine.getProviders();
-    const health = engine.getProviderHealth();
-    const configuredCount = providers.filter(
-      (p) => p.enabled && p.id !== 'mock' && p.lifecycleStatus !== 'requires-credentials',
-    ).length;
-    const degradedCount = health.filter(
-      (h) =>
-        h.availabilityStatus === 'degraded' ||
-        h.availabilityStatus === 'unavailable' ||
-        h.availabilityStatus === 'rate-limited',
-    ).length;
+  app.get(
+    ['/api/auth/url', '/api/auth/spotify/url'],
+    createRateLimitMiddleware(detailLimiter, 'spotify-auth'),
+    (_req, res) => {
+      const clientId = process.env['SPOTIFY_CLIENT_ID']?.trim();
+      const clientSecret = process.env['SPOTIFY_CLIENT_SECRET']?.trim();
+      if (!clientId || !clientSecret) {
+        res.status(503).json({
+          error: {
+            code: 'PROVIDER_NOT_CONFIGURED',
+            message:
+              'Spotify OAuth requires SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET in Settings > Secrets.',
+          },
+          callbackUrl: getSpotifyRedirectUri(),
+        });
+        return;
+      }
 
-    res.json({
-      status: 'ok',
-      service: 'melody-x-api',
-      version: APP_VERSION,
-      environment: isProd ? 'production' : 'development',
-      runtime: process.env.VERCEL ? 'vercel-serverless' : 'node-server',
-      uptimeSec: Math.round(process.uptime()),
-      providers: {
-        total: providers.length,
-        configuredReal: configuredCount,
-        degradedOrDown: degradedCount,
-      },
-      metrics: serverLogger.getMetrics(),
-    });
-  });
+      const { state, nonce } = createOAuthState();
+      res.cookie(STATE_COOKIE_NAME, nonce, {
+        ...getStateCookieOptions(),
+        maxAge: 10 * 60 * 1000,
+      });
 
-  app.get('/api/music/providers', (_req, res) => {
-    res.json({
-      providers: engine.getProviders(),
-      unavailableProviders: UNAVAILABLE_RESEARCHED_PROVIDERS,
-    });
-  });
+      res.json({
+        url: buildSpotifyAuthorizeUrl(clientId, state),
+        callbackUrl: getSpotifyRedirectUri(),
+      });
+    },
+  );
 
-  app.get('/api/music/providers/health', (_req, res) => {
-    res.json({
-      checkedAt: new Date().toISOString(),
-      health: engine.getProviderHealth(),
-    });
-  });
+  app.get(
+    '/api/auth/status',
+    createRateLimitMiddleware(detailLimiter, 'spotify-auth'),
+    async (req, res) => {
+      const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+      const session = await getValidSpotifySession(sid, oauthFetchFn);
+      const configured = Boolean(
+        process.env['SPOTIFY_CLIENT_ID']?.trim() &&
+          process.env['SPOTIFY_CLIENT_SECRET']?.trim(),
+      );
+
+      res.json({
+        connected: Boolean(session),
+        configured,
+        callbackUrl: getSpotifyRedirectUri(),
+        user: session ? session.user : null,
+      });
+    },
+  );
+
+  app.post(
+    '/api/auth/logout',
+    createRateLimitMiddleware(detailLimiter, 'spotify-auth'),
+    (req, res) => {
+      if (!isAllowedOAuthMutationOrigin(req.headers.origin, allowedOrigins)) {
+        res.status(403).json({
+          error: {
+            code: 'FORBIDDEN_ORIGIN',
+            message: 'Origin mismatch on logout request.',
+          },
+        });
+        return;
+      }
+      const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+      deleteSpotifySession(sid);
+      res.clearCookie(SESSION_COOKIE_NAME, getSessionCookieOptions());
+      res.json({ ok: true });
+    },
+  );
+
+  app.get(
+    '/api/spotify/sdk-token',
+    createRateLimitMiddleware(detailLimiter, 'spotify-sdk'),
+    async (req, res) => {
+      const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+      const session = await getValidSpotifySession(sid, oauthFetchFn);
+      if (!session) {
+        res.status(401).json({
+          error: {
+            code: 'UNAUTHORIZED',
+            message: 'Connect your Spotify account to enable Web Playback SDK.',
+          },
+        });
+        return;
+      }
+      if (!session.user.isPremium) {
+        res.status(403).json({
+          error: {
+            code: 'PREMIUM_REQUIRED',
+            message:
+              'Spotify Web Playback SDK requires Spotify Premium. Official Spotify Embed will be used instead.',
+          },
+        });
+        return;
+      }
+      res.json({
+        accessToken: session.accessToken,
+        expiresAtMs: session.accessTokenExpiresAtMs,
+        isPremium: true,
+        user: session.user,
+      });
+    },
+  );
+
+  app.post(
+    '/api/spotify/play',
+    createRateLimitMiddleware(detailLimiter, 'spotify-play'),
+    async (req, res) => {
+      if (!isAllowedOAuthMutationOrigin(req.headers.origin, allowedOrigins)) {
+        res.status(403).json({
+          error: {
+            code: 'FORBIDDEN_ORIGIN',
+            message: 'Origin validation failed for Spotify playback control.',
+          },
+        });
+        return;
+      }
+
+      const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+      const session = await getValidSpotifySession(sid, oauthFetchFn);
+      if (!session) {
+        res.status(401).json({
+          error: {
+            code: 'UNAUTHORIZED',
+            message: 'Connect your Spotify account first.',
+          },
+        });
+        return;
+      }
+
+      const body = (req.body ?? {}) as {
+        deviceId?: unknown;
+        trackUri?: unknown;
+        positionMs?: unknown;
+      };
+      const deviceId = typeof body.deviceId === 'string' ? body.deviceId.trim() : '';
+      const trackUri = typeof body.trackUri === 'string' ? body.trackUri.trim() : '';
+      const positionMs =
+        typeof body.positionMs === 'number' &&
+        Number.isFinite(body.positionMs) &&
+        body.positionMs >= 0 &&
+        body.positionMs <= 86_400_000
+          ? Math.round(body.positionMs)
+          : 0;
+
+      if (!/^[a-zA-Z0-9_-]{8,128}$/.test(deviceId)) {
+        res.status(400).json({
+          error: {
+            code: 'INVALID_QUERY',
+            message: 'Valid Spotify Web Playback deviceId is required.',
+          },
+        });
+        return;
+      }
+
+      const uriMatch = /^spotify:track:([a-zA-Z0-9]{15,30})$/.exec(trackUri);
+      if (!uriMatch) {
+        res.status(400).json({
+          error: {
+            code: 'INVALID_QUERY',
+            message: 'Valid Spotify track URI (spotify:track:...) is required.',
+          },
+        });
+        return;
+      }
+
+      try {
+        const playUrl = `${SPOTIFY_PLAYER_PLAY_URL}?device_id=${encodeURIComponent(deviceId)}`;
+        const upstream = await oauthFetchFn(playUrl, {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${session.accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            uris: [trackUri],
+            position_ms: positionMs,
+          }),
+        });
+
+        if (upstream.status === 204 || upstream.ok) {
+          res.json({ ok: true });
+          return;
+        }
+
+        const errPayload = (await upstream.json().catch(() => null)) as {
+          error?: { message?: string };
+        } | null;
+        res.status(upstream.status >= 400 && upstream.status < 500 ? upstream.status : 502).json({
+          error: {
+            code: 'SPOTIFY_PLAY_FAILED',
+            message:
+              errPayload?.error?.message ||
+              `Spotify player returned HTTP ${upstream.status}.`,
+          },
+        });
+      } catch {
+        res.status(500).json({
+          error: {
+            code: 'SPOTIFY_PLAY_FAILED',
+            message: 'Unable to communicate with Spotify playback service.',
+          },
+        });
+      }
+    },
+  );
+
+  app.get(
+    '/api/spotify/features/:id',
+    createRateLimitMiddleware(detailLimiter, 'spotify-features'),
+    async (req, res) => {
+      const trackId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+      if (!isValidSpotifyBase62Id(trackId)) {
+        res.status(400).json({
+          error: {
+            code: 'INVALID_QUERY',
+            message: 'Invalid Spotify Track ID.',
+          },
+        });
+        return;
+      }
+
+      try {
+        const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+        const session = await getValidSpotifySession(sid, oauthFetchFn);
+        const result = await spotifyProvider.getAudioFeatures(trackId, {
+          accessToken: session?.accessToken,
+        });
+        res.json(result);
+      } catch (error) {
+        sendSafeError(res, error);
+      }
+    },
+  );
+
+  app.get(
+    '/api/spotify/playlists',
+    createRateLimitMiddleware(detailLimiter, 'spotify-playlists'),
+    async (req, res) => {
+      const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+      const session = await getValidSpotifySession(sid, oauthFetchFn);
+      if (!session) {
+        res.status(401).json({
+          error: {
+            code: 'UNAUTHORIZED',
+            message: 'Connect your Spotify account to view your Spotify playlists.',
+          },
+        });
+        return;
+      }
+
+      try {
+        const playlists = await spotifyProvider.getUserPlaylists(session.accessToken);
+        res.json({ playlists, user: session.user });
+      } catch (error) {
+        sendSafeError(res, error);
+      }
+    },
+  );
+
+  app.get(
+    '/api/spotify/playlists/:id',
+    createRateLimitMiddleware(detailLimiter, 'spotify-playlists'),
+    async (req, res) => {
+      const rawParam = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+      const playlistId = extractSpotifyPlaylistId(rawParam);
+      if (!playlistId) {
+        res.status(400).json({
+          error: {
+            code: 'INVALID_QUERY',
+            message: 'Invalid Spotify Playlist ID or URL.',
+          },
+        });
+        return;
+      }
+
+      try {
+        const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+        const session = await getValidSpotifySession(sid, oauthFetchFn);
+        const playlist = await spotifyProvider.getPlaylist(playlistId, {
+          accessToken: session?.accessToken,
+        });
+        if (!playlist) {
+          res.status(404).json({
+            error: {
+              code: 'NOT_FOUND',
+              message: 'Spotify playlist not found.',
+            },
+          });
+          return;
+        }
+        res.json({ playlist });
+      } catch (error) {
+        sendSafeError(res, error);
+      }
+    },
+  );
+
+  app.get(
+    '/api/health',
+    createRateLimitMiddleware(detailLimiter, 'status'),
+    (_req, res) => {
+      const providers = engine.getProviders();
+      const health = engine.getProviderHealth();
+      const configuredCount = providers.filter(
+        (p) => p.enabled && p.id !== 'mock' && p.lifecycleStatus !== 'requires-credentials',
+      ).length;
+      const degradedCount = health.filter(
+        (h) =>
+          h.availabilityStatus === 'degraded' ||
+          h.availabilityStatus === 'unavailable' ||
+          h.availabilityStatus === 'rate-limited',
+      ).length;
+
+      res.json({
+        status: 'ok',
+        service: 'melody-x-api',
+        version: APP_VERSION,
+        environment: isProd ? 'production' : 'development',
+        runtime: process.env.VERCEL ? 'vercel-serverless' : 'node-server',
+        uptimeSec: Math.round(process.uptime()),
+        providers: {
+          total: providers.length,
+          configuredReal: configuredCount,
+          degradedOrDown: degradedCount,
+        },
+        metrics: serverLogger.getMetrics(),
+      });
+    },
+  );
+
+  app.get(
+    '/api/music/providers',
+    createRateLimitMiddleware(detailLimiter, 'status'),
+    (_req, res) => {
+      res.json({
+        providers: engine.getProviders(),
+        unavailableProviders: UNAVAILABLE_RESEARCHED_PROVIDERS,
+      });
+    },
+  );
+
+  app.get(
+    '/api/music/providers/health',
+    createRateLimitMiddleware(detailLimiter, 'status'),
+    (_req, res) => {
+      res.json({
+        checkedAt: new Date().toISOString(),
+        health: engine.getProviderHealth(),
+      });
+    },
+  );
 
   app.get(
     '/api/music/latest',
@@ -683,11 +1110,11 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       const provider =
         typeof req.query.provider === 'string' ? req.query.provider.trim().toLowerCase() : '';
 
-      if (!url || !provider) {
+      if (!url || url.length > 2048 || !provider || provider.length > 40) {
         res.status(400).json({
           error: {
             code: 'INVALID_QUERY',
-            message: 'Both "url" and "provider" query parameters are required.',
+            message: 'Valid "url" and "provider" query parameters are required.',
           },
         });
         return;
@@ -791,7 +1218,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       const rawProvider =
         typeof req.query.provider === 'string' ? req.query.provider.trim().toLowerCase() : '';
 
-      if (!rawUrl || !ALLOWED_OFFLINE_PROVIDERS.has(rawProvider)) {
+      if (!rawUrl || rawUrl.length > 2048 || !ALLOWED_OFFLINE_PROVIDERS.has(rawProvider)) {
         res.status(400).json({
           error: {
             code: 'OFFLINE_NOT_PERMITTED',
@@ -823,14 +1250,19 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       }
 
       try {
-        const upstream = await fetch(validatedUrl, {
+        const { response: upstream } = await fetchWithSafeRedirects({
+          url: validatedUrl,
+          method: 'GET',
           headers: {
             'User-Agent': 'MelodyX/1.0 (Authorized Open-License Offline Cache)',
           },
           signal: AbortSignal.timeout(process.env.VERCEL ? 8_000 : 25_000),
+          maxRedirects: 3,
+          requireHttps: true,
         });
 
         if (!upstream.ok) {
+          await upstream.body?.cancel().catch(() => {});
           res.status(502).json({
             error: {
               code: 'UPSTREAM_UNAVAILABLE',
@@ -846,6 +1278,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           !contentType.toLowerCase().includes('octet-stream') &&
           !contentType.toLowerCase().includes('ogg')
         ) {
+          await upstream.body?.cancel().catch(() => {});
           res.status(415).json({
             error: {
               code: 'UNSUPPORTED_MEDIA_TYPE',
@@ -857,6 +1290,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
 
         const declaredLength = Number(upstream.headers.get('content-length') || '0');
         if (declaredLength > MAX_OFFLINE_BYTES) {
+          await upstream.body?.cancel().catch(() => {});
           res.status(413).json({
             error: {
               code: 'FILE_TOO_LARGE',
@@ -866,15 +1300,41 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           return;
         }
 
-        const buffer = Buffer.from(await upstream.arrayBuffer());
-        if (buffer.byteLength > MAX_OFFLINE_BYTES) {
-          res.status(413).json({
-            error: {
-              code: 'FILE_TOO_LARGE',
-              message: 'Audio file exceeds the 25 MB browser offline storage limit.',
-            },
-          });
-          return;
+        const reader = upstream.body?.getReader();
+        let buffer: Buffer;
+        if (reader) {
+          const chunks: Uint8Array[] = [];
+          let totalBytes = 0;
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value) {
+              totalBytes += value.byteLength;
+              if (totalBytes > MAX_OFFLINE_BYTES) {
+                await reader.cancel().catch(() => {});
+                res.status(413).json({
+                  error: {
+                    code: 'FILE_TOO_LARGE',
+                    message: 'Audio file exceeds the 25 MB browser offline storage limit.',
+                  },
+                });
+                return;
+              }
+              chunks.push(value);
+            }
+          }
+          buffer = Buffer.concat(chunks, totalBytes);
+        } else {
+          buffer = Buffer.from(await upstream.arrayBuffer());
+          if (buffer.byteLength > MAX_OFFLINE_BYTES) {
+            res.status(413).json({
+              error: {
+                code: 'FILE_TOO_LARGE',
+                message: 'Audio file exceeds the 25 MB browser offline storage limit.',
+              },
+            });
+            return;
+          }
         }
 
         res.setHeader('Content-Type', contentType || 'audio/mpeg');

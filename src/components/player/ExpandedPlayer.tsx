@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   Check,
   ChevronDown,
+  Copy,
   Download,
   ExternalLink,
   Heart,
@@ -30,10 +32,18 @@ import {
   usePlayerStore,
   usePreferencesStore,
 } from '../../core';
+import { musicApiClient } from '../../services/music/client/MusicApiClient';
+import type { SpotifyAudioFeaturesResult } from '../../services/music/providers/spotify/spotify.types';
 import {
   checkOfflineEligibility,
   offlineDownloadManager,
 } from '../../services/offline/OfflineDownloadManager';
+import {
+  extractValidSpotifyTrackId,
+  sanitizeSafeCssArtworkUrl,
+  sanitizeSafeImageUrl,
+  validateSafeExternalPlaybackUrl,
+} from '../../services/playback/MediaUrlValidator';
 import { Artwork } from '../ui/Artwork';
 import { DevicesSessionPanel } from './DevicesSessionPanel';
 import { EqualizerPanel } from './EqualizerPanel';
@@ -46,6 +56,9 @@ export function ExpandedPlayer() {
   const [isDownloaded, setIsDownloaded] = useState(false);
   const [downloadBusy, setDownloadBusy] = useState(false);
   const [downloadMessage, setDownloadMessage] = useState<string | null>(null);
+  const [spotifyFeatures, setSpotifyFeatures] =
+    useState<SpotifyAudioFeaturesResult | null>(null);
+  const [copiedSpotifyId, setCopiedSpotifyId] = useState(false);
 
   const isOpen = useNavigationStore((s) => s.isExpandedPlayerOpen);
   const setExpandedPlayerOpen = useNavigationStore((s) => s.setExpandedPlayerOpen);
@@ -87,6 +100,14 @@ export function ExpandedPlayer() {
   const retryCurrentTrack = usePlayerStore((s) => s.retryCurrentTrack);
 
   const currentTrack = queue[currentIndex] ?? null;
+  const currentSpotifyId = currentTrack
+    ? extractValidSpotifyTrackId(
+        currentTrack.spotifyTrackId ??
+          (currentTrack.providerId === 'spotify' ? currentTrack.providerTrackId : null),
+        currentTrack.sourceUrl,
+        currentTrack.embedUrl,
+      )
+    : null;
 
   useEffect(() => {
     let active = true;
@@ -102,6 +123,26 @@ export function ExpandedPlayer() {
       active = false;
     };
   }, [currentTrack]);
+
+  useEffect(() => {
+    setSpotifyFeatures(null);
+    setCopiedSpotifyId(false);
+    if (!isOpen || !currentSpotifyId) return;
+
+    const controller = new AbortController();
+    void musicApiClient
+      .getSpotifyAudioFeatures(currentSpotifyId, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setSpotifyFeatures(res);
+        }
+      })
+      .catch(() => {
+        // Gracefully omit audio features if unavailable or offline
+      });
+
+    return () => controller.abort();
+  }, [isOpen, currentSpotifyId]);
 
   if (!isOpen || !currentTrack) return null;
 
@@ -146,6 +187,10 @@ export function ExpandedPlayer() {
     uiDesign === 'liquid-glass' || uiDesign === 'aether' || uiDesign === 'lucidbloom';
   const isTurntableSpinning = isPlaying && !isBusy && !reducedMotion;
 
+  const safeBackdropArtUrl = sanitizeSafeCssArtworkUrl(currentTrack.artworkUrl);
+  const safeVinylLabelArtUrl = sanitizeSafeImageUrl(currentTrack.artworkUrl, { allowBlob: true });
+  const safeErrorExternalUrl = validateSafeExternalPlaybackUrl(error?.externalUrl);
+
   return (
     <div
       role="dialog"
@@ -154,7 +199,7 @@ export function ExpandedPlayer() {
       className="fixed inset-0 z-50 flex flex-col bg-[var(--bg-canvas)] app-ambient app-grid-stage overflow-y-auto"
     >
       {/* Liquid Glass ambient blurred artwork backdrop */}
-      {isGlassActive && currentTrack.artworkUrl && (
+      {isGlassActive && safeBackdropArtUrl && (
         <div
           aria-hidden="true"
           className="pointer-events-none fixed inset-0 overflow-hidden"
@@ -162,7 +207,7 @@ export function ExpandedPlayer() {
           <div
             className="absolute -inset-24 scale-110 opacity-30 blur-3xl"
             style={{
-              backgroundImage: `url(${currentTrack.artworkUrl})`,
+              backgroundImage: `url("${safeBackdropArtUrl}")`,
               backgroundSize: 'cover',
               backgroundPosition: 'center',
             }}
@@ -219,6 +264,11 @@ export function ExpandedPlayer() {
                   YouTube Fallback · No direct-audio source was available for this track
                 </p>
               )}
+              {activeEmbed.providerId === 'spotify' && (
+                <p className="text-center text-[11px] font-medium text-[var(--text-muted)]">
+                  Official Spotify Embed · Connect Spotify Premium in Sources for interactive Web Playback
+                </p>
+              )}
             </div>
           ) : isVinylActive ? (
             <div className="relative flex w-full max-w-[360px] sm:max-w-[420px] items-center justify-center py-2">
@@ -241,10 +291,11 @@ export function ExpandedPlayer() {
                   <div className="absolute inset-16 rounded-full border border-white/[0.05]" />
                   {/* Center label */}
                   <div className="relative flex h-20 w-20 items-center justify-center overflow-hidden rounded-full border-2 border-white/20 bg-[var(--accent)] shadow-inner">
-                    {currentTrack.artworkUrl && (
+                    {safeVinylLabelArtUrl && (
                       <img
-                        src={currentTrack.artworkUrl}
+                        src={safeVinylLabelArtUrl}
                         alt=""
+                        referrerPolicy="no-referrer"
                         className="h-full w-full object-cover opacity-80"
                       />
                     )}
@@ -408,7 +459,54 @@ export function ExpandedPlayer() {
             {/* Playback mode */}
             <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--text-muted)]">
               <span>{capabilities.modeLabel}</span>
+              {currentSpotifyId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                      void navigator.clipboard.writeText(currentSpotifyId);
+                      setCopiedSpotifyId(true);
+                      window.setTimeout(() => setCopiedSpotifyId(false), 1600);
+                    }
+                  }}
+                  title="Copy Spotify Track ID"
+                  className="inline-flex items-center gap-1 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 font-mono-tabular text-[11px] text-emerald-300 hover:bg-emerald-500/20"
+                >
+                  <span>Spotify ID: {currentSpotifyId}</span>
+                  <Copy className="h-3 w-3" />
+                  {copiedSpotifyId && <span>Copied</span>}
+                </button>
+              )}
             </div>
+
+            {spotifyFeatures?.available && spotifyFeatures.features && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-3 py-2 text-[11px] text-[var(--text-secondary)]">
+                <span className="inline-flex items-center gap-1 font-medium text-emerald-300">
+                  <Activity className="h-3.5 w-3.5" />
+                  <span>Audio Features</span>
+                </span>
+                {spotifyFeatures.features.tempo != null && (
+                  <span className="font-mono-tabular">
+                    BPM {Math.round(spotifyFeatures.features.tempo)}
+                  </span>
+                )}
+                {spotifyFeatures.features.energy != null && (
+                  <span className="font-mono-tabular">
+                    Energy {Math.round(spotifyFeatures.features.energy * 100)}%
+                  </span>
+                )}
+                {spotifyFeatures.features.danceability != null && (
+                  <span className="font-mono-tabular">
+                    Dance {Math.round(spotifyFeatures.features.danceability * 100)}%
+                  </span>
+                )}
+                {spotifyFeatures.features.valence != null && (
+                  <span className="font-mono-tabular">
+                    Mood {Math.round(spotifyFeatures.features.valence * 100)}%
+                  </span>
+                )}
+              </div>
+            )}
 
             {capabilities.limitationNote && (
               <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-muted)]">
@@ -437,9 +535,9 @@ export function ExpandedPlayer() {
                       <span>{error.requiresUserGesture ? 'Start Playback' : 'Retry'}</span>
                     </button>
                   )}
-                  {error.externalUrl && (
+                  {safeErrorExternalUrl && (
                     <a
-                      href={error.externalUrl}
+                      href={safeErrorExternalUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 px-3 py-1.5 text-[12px] font-medium text-amber-100 hover:bg-amber-500/20"

@@ -59,7 +59,12 @@ const OPEN_DIRECT_PROVIDERS = new Set<
 export function checkOfflineEligibility(
   track: OfflineTrackWithRights,
 ): OfflineEligibilityResult {
-  if (track.providerId === 'youtube' || track.providerId === 'soundcloud') {
+  if (
+    track.providerId === 'youtube' ||
+    track.providerId === 'soundcloud' ||
+    track.providerId === 'spotify' ||
+    track.providerId === 'jiosaavn'
+  ) {
     return {
       eligible: false,
       reason: 'Offline downloads are prohibited for this track under licensing and streaming terms.',

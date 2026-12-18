@@ -8,10 +8,12 @@ import { AudiusProvider } from './providers/audius/AudiusProvider.ts';
 import { CcMixterProvider } from './providers/ccmixter/CcMixterProvider.ts';
 import { InternetArchiveProvider } from './providers/internet-archive/InternetArchiveProvider.ts';
 import { JamendoProvider } from './providers/jamendo/JamendoProvider.ts';
+import { JioSaavnProvider } from './providers/jiosaavn/JioSaavnProvider.ts';
 import { MockProvider } from './providers/mock/MockProvider.ts';
 import { OpenverseProvider } from './providers/openverse/OpenverseProvider.ts';
 import { RadioBrowserProvider } from './providers/radiobrowser/RadioBrowserProvider.ts';
 import { SoundCloudProvider } from './providers/soundcloud/SoundCloudProvider.ts';
+import { SpotifyProvider } from './providers/spotify/SpotifyProvider.ts';
 import { WikimediaProvider } from './providers/wikimedia/WikimediaProvider.ts';
 import { YouTubeProvider } from './providers/youtube/YouTubeProvider.ts';
 
@@ -47,6 +49,15 @@ export function createMusicEngine(options: CreateMusicEngineOptions = {}): {
       fetchFn: options.fetchFn,
     }),
     settings.enabledProviders.audius,
+  );
+
+  registry.register(
+    new JioSaavnProvider({
+      baseUrl: settings.credentials.jiosaavnApiBaseUrl,
+      enabled: settings.enabledProviders.jiosaavn,
+      fetchFn: options.fetchFn,
+    }),
+    settings.enabledProviders.jiosaavn,
   );
 
   registry.register(
@@ -90,6 +101,16 @@ export function createMusicEngine(options: CreateMusicEngineOptions = {}): {
       fetchFn: options.fetchFn,
     }),
     settings.enabledProviders.jamendo,
+  );
+
+  registry.register(
+    new SpotifyProvider({
+      clientId: settings.credentials.spotifyClientId,
+      clientSecret: settings.credentials.spotifyClientSecret,
+      enabled: settings.enabledProviders.spotify,
+      fetchFn: options.fetchFn,
+    }),
+    settings.enabledProviders.spotify,
   );
 
   registry.register(

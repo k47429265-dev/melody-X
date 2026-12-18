@@ -17,6 +17,7 @@ import {
   ProviderBadge,
 } from '../../components/music/ProviderBadge';
 import { useAuthStore } from '../authentication/authStore';
+import { SpotifyConnectCard } from '../spotify/SpotifyConnectCard';
 import { musicApiClient } from '../../services/music/client/MusicApiClient';
 import type {
   MusicProviderId,
@@ -161,6 +162,8 @@ export function SourceManagementSection() {
           <span>Refresh Health</span>
         </button>
       </div>
+
+      <SpotifyConnectCard />
 
       {/* Active & Implemented Provider Adapters */}
       <div className="divide-y divide-[var(--border-subtle)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">

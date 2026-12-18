@@ -20,6 +20,31 @@ import type {
 const ALLOWED_AVATAR_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024; // 2MB
 
+export function validateSafePlaylistArtworkUrl(
+  raw: string | null | undefined,
+): string | null {
+  if (raw === null || raw === undefined || raw.trim() === '') {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) {
+    throw new SupabaseServiceError(
+      'validation_error',
+      'Playlist artwork URL contains invalid characters.',
+    );
+  }
+  if (trimmed.startsWith('/src/assets/')) {
+    if (trimmed.includes('..') || trimmed.includes('//') || trimmed.includes('\\')) {
+      throw new SupabaseServiceError(
+        'validation_error',
+        'Invalid local playlist artwork path.',
+      );
+    }
+    return trimmed;
+  }
+  return validateSafeAvatarUrl(trimmed);
+}
+
 function requireClient() {
   const client = getSupabaseClient();
   if (!client) {
@@ -209,7 +234,7 @@ export async function createCloudPlaylist(
     user_id: userId,
     name: trimmedName,
     description: (input.description ?? '').trim().slice(0, 500),
-    artwork_url: input.artworkUrl ?? null,
+    artwork_url: validateSafePlaylistArtworkUrl(input.artworkUrl),
     is_public: Boolean(input.isPublic),
   };
   if (input.id && /^[0-9a-f-]{36}$/i.test(input.id)) {
@@ -254,7 +279,7 @@ export async function updateCloudPlaylist(
     updates.description = patch.description.trim().slice(0, 500);
   }
   if (patch.artworkUrl !== undefined) {
-    updates.artwork_url = patch.artworkUrl;
+    updates.artwork_url = validateSafePlaylistArtworkUrl(patch.artworkUrl);
   }
   if (patch.isPublic !== undefined) {
     updates.is_public = patch.isPublic;

@@ -62,6 +62,10 @@ export function formatProviderLabel(providerId: ProviderId): string {
       return 'ccMixter';
     case 'radiobrowser':
       return 'Radio Browser';
+    case 'jiosaavn':
+      return 'JioSaavn';
+    case 'spotify':
+      return 'Spotify';
     case 'soundcloud':
       return 'SoundCloud';
     case 'youtube':

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Disc3 } from 'lucide-react';
+import { sanitizeSafeImageUrl } from '../../services/playback/MediaUrlValidator';
 
 interface ArtworkProps {
   src: string | null;
@@ -43,7 +44,8 @@ export function Artwork({
     setIsLoaded(false);
   }, [src]);
 
-  const showFallback = !src || hasError;
+  const safeSrc = sanitizeSafeImageUrl(src, { allowBlob: true });
+  const showFallback = !safeSrc || hasError;
   const radiusClass = shape === 'circle' ? 'rounded-full' : RADIUS_CLASSES[size];
 
   return (
@@ -66,7 +68,7 @@ export function Artwork({
             />
           )}
           <img
-            src={src}
+            src={safeSrc}
             alt={alt}
             loading={priority ? 'eager' : 'lazy'}
             decoding="async"

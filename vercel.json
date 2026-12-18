@@ -15,7 +15,11 @@
       "destination": "/api"
     },
     {
-      "source": "/((?!api/|assets/|src/assets/|favicon\\.ico|manifest\\.webmanifest|robots\\.txt).*)",
+      "source": "/auth/callback(.*)",
+      "destination": "/api"
+    },
+    {
+      "source": "/((?!api/|auth/callback|assets/|src/assets/|favicon\\.ico|manifest\\.webmanifest|robots\\.txt).*)",
       "destination": "/index.html"
     }
   ],

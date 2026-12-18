@@ -37,6 +37,10 @@ function mapProviderIdToPhase2(providerId: MusicProviderId): ProviderId {
       return 'ccmixter';
     case 'radiobrowser':
       return 'radiobrowser';
+    case 'jiosaavn':
+      return 'jiosaavn';
+    case 'spotify':
+      return 'spotify';
     case 'jamendo':
       return 'jamendo';
     case 'youtube':
@@ -111,6 +115,21 @@ export function unifiedTrackToDemoTrack(
       metadata: track.metadata,
     });
 
+  const spotifyTrackId =
+    typeof track.metadata.spotifyId === 'string'
+      ? track.metadata.spotifyId
+      : track.providerId === 'spotify'
+        ? track.providerTrackId
+        : undefined;
+  const spotifyUri =
+    typeof track.metadata.spotifyUri === 'string'
+      ? track.metadata.spotifyUri
+      : spotifyTrackId
+        ? `spotify:track:${spotifyTrackId}`
+        : undefined;
+  const popularity =
+    typeof track.metadata.popularity === 'number' ? track.metadata.popularity : undefined;
+
   return {
     id: localTrackId,
     canonicalId,
@@ -118,6 +137,9 @@ export function unifiedTrackToDemoTrack(
     providerId: mapProviderIdToPhase2(track.providerId),
     providerTrackId: track.providerTrackId,
     musicProviderId: track.providerId,
+    ...(spotifyTrackId ? { spotifyTrackId } : {}),
+    ...(spotifyUri ? { spotifyUri } : {}),
+    ...(popularity !== undefined ? { popularity } : {}),
     title: displayTitle,
     artist: track.artist,
     artistId: localArtistId,
