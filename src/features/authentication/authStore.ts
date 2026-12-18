@@ -225,10 +225,10 @@ export const useAuthStore = create<AuthState>((set, get) => {
             if (redirectOutcome.isPasswordRecovery) {
               set({
                 authModalMode: 'update-password',
-                notice: 'Set a new password for your Unified Music account.',
+                notice: 'Set a new password for your Melody X account.',
               });
             } else {
-              set({ notice: 'Email verified. Welcome to Unified Music.' });
+              set({ notice: 'Email verified. Welcome to Melody X.' });
             }
             // Strip auth query params from URL without reloading the SPA
             try {

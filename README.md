@@ -1,20 +1,17 @@
-# Unified Music
+# Melody X
 
-Unified Music is a monochrome obsidian music streaming and discovery platform designed to bring multiple legally accessible free music sources into a single interface across **Web** and **Android**.
+Melody X is a cross-platform music streaming and discovery application uniting multiple legally accessible music sources into a single interface across **Web** and **Android**.
 
-## Current Status
+## Release Status (`v1.0.0`)
 
-- **Phase 1 (Foundation)**: Complete.
-- **Phase 2 (Complete UI Implementation)**: Complete (full screens, local mock catalog, local persistence for library & playlists, working themes).
-- **Phase 3 (Central Music Discovery Engine)**: Complete (modular provider adapters for Internet Archive, Jamendo, YouTube, SoundCloud, and Local Mock; normalized models; conservative deduplication; Express server discovery proxy; connected Search & Settings UI).
-- **Phase 4 (Unified Audio Playback Engine)**: Complete (centralized `PlaybackManager`, `PlaybackQueue`, HTML5 direct audio for Internet Archive & Jamendo, official YouTube/SoundCloud/Archive embeds, capability-aware player UI, alternate source switcher, Web Media Session support, and Expo `expo-audio` companion bridge).
-- **Supabase PostgreSQL & Auth**: Deferred to Phase 5.
-
-See [`DEVELOPMENT.md`](./DEVELOPMENT.md) for full phase tracking, provider setup, and accurate discovery & playback status.
+- **Web & Express API (`server.ts`)**: Production-ready (`vite build`, rate limiting, CORS origin validation, security headers, health checks).
+- **Discovery & Search**: Unified relevance-ranked search across free zero-key sources (iTunes Previews, Audius, Internet Archive, Wikimedia Commons, ccMixter, Openverse Audio, Radio Browser) plus optional keyed sources (Jamendo, YouTube, SoundCloud), with canonical track deduplication and latest charts.
+- **Playback & Personalization**: Direct audio & embed playback, queue management, synchronized LRCLIB lyrics, 5-band Web Audio equalizer, listening stats, smart playlists, theme selector, and guest/cloud library persistence.
+- **Cloud Sync & Android**: Supabase Auth + RLS PostgreSQL synchronization and Expo EAS Android configuration (`app.config.ts`, `eas.json`).
 
 ## Architecture Overview
 
-Unified Music uses a **React + TypeScript + Tailwind CSS + Zustand** web shell backed by an **Express discovery proxy (`server.ts`)**, paired with a **platform-agnostic shared core (`src/core`, `src/services/music`, and `src/services/playback`)** designed for reuse across **Web** and **Expo / React Native (Android)**:
+Melody X uses a **React + TypeScript + Tailwind CSS + Zustand** web shell backed by an **Express API (`server.ts`)**, paired with a **platform-agnostic shared core (`src/core`, `src/services/music`, and `src/services/playback`)** designed for **Web** and **Expo / React Native (Android)**:
 
 - `src/services/playback/` and `src/services/playback-adapters/` implement the centralized Phase 4 playback architecture (`PlaybackManager`, `PlaybackQueue`, `PlaybackRegistry`, `MediaUrlValidator`, direct audio, and official provider embed adapters).
 - `src/services/music/` implements the modular Phase 3 Central Music Discovery Engine.

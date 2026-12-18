@@ -40,7 +40,7 @@ export function MobileTopBar() {
       case 'history':
         return 'Recently Played';
       case 'home':
-        return canGoBack ? 'Home' : 'Unified Music';
+        return canGoBack ? 'Home' : 'Melody X';
       default:
         return getRouteDefinition(currentView.name).label;
     }

@@ -178,7 +178,7 @@ export function buildPersonalDataExportJson(input: {
     schema: 'unified-music-personal-data-v1',
     exportedAt: new Date().toISOString(),
     privacyNotice:
-      'Generated locally by Unified Music. No third-party tracking or external ad networks receive this data.',
+      'Generated locally by Melody X. No third-party tracking or external ad networks receive this data.',
     personalization: {
       recommendationsEnabled: input.personalization.recommendationsEnabled,
       listeningHistoryEnabled: input.personalization.listeningHistoryEnabled,

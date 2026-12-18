@@ -76,7 +76,7 @@ export function ProfileScreen() {
           Account Profile
         </h1>
         <p className="mt-1 text-[14px] text-[var(--text-secondary)]">
-          Manage your Unified Music identity, username, avatar, and cloud account security.
+          Manage your Melody X identity, username, avatar, and cloud account security.
         </p>
       </header>
 

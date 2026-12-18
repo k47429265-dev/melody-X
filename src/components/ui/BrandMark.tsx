@@ -30,7 +30,7 @@ export function BrandMark({ compact = false }: BrandMarkProps) {
       </svg>
       {!compact && (
         <span className="font-display text-[15px] font-semibold tracking-[-0.02em] text-[var(--text-primary)] whitespace-nowrap shrink-0">
-          Unified Music
+          Melody X
         </span>
       )}
     </div>

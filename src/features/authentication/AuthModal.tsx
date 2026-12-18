@@ -73,7 +73,7 @@ export function AuthModal() {
 
   const title =
     authModalMode === 'login'
-      ? 'Sign in to Unified Music'
+      ? 'Sign in to Melody X'
       : authModalMode === 'register'
         ? 'Create your account'
         : authModalMode === 'reset'

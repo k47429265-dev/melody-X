@@ -1,12 +1,12 @@
-# Unified Music — Web Production Deployment Guide
+# Melody X — Web Production Deployment Guide
 
-> **Deployment Hold:** No public deployment has been executed automatically. Review the hosting options, environment variables, and exact commands below before authorizing deployment.
+> **Release Target:** `v1.0.0` — Review the hosting options, environment variables, and exact commands below before deploying to production.
 
 ---
 
 ## 1. Hosting Platform Evaluation
 
-Unified Music consists of two tightly integrated pieces:
+Melody X consists of two tightly integrated pieces:
 1. **Static React + Vite SPA (`dist/`)** — the web interface.
 2. **Express Discovery Proxy (`server.ts`)** — serves `/api/health` and `/api/music/*` while keeping external provider API keys (`YOUTUBE_DATA_API_KEY`, `JAMENDO_CLIENT_ID`, `SOUNDCLOUD_CLIENT_SECRET`, `OPENVERSE_CLIENT_SECRET`) strictly server-side.
 

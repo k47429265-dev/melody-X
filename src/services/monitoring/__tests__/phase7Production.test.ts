@@ -346,7 +346,8 @@ describe('Phase 7: Production Readiness, Security, Reliability & Deployment', ()
 
     it('verifies Expo Android config, EAS profiles, and referenced icon/splash assets exist', () => {
       const config = createExpoConfig();
-      assert.equal(config.name, 'Unified Music');
+      assert.equal(config.name, 'Melody X');
+      assert.equal(config.slug, 'melody-x');
       assert.equal(config.scheme, 'unifiedmusic');
       assert.equal(config.android.package, 'com.unifiedmusic.app');
       assert.ok(

@@ -155,7 +155,7 @@ export function DevicesSessionPanel() {
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-[12px] text-[var(--text-muted)] leading-relaxed">
             {user
               ? 'No other active device sessions found. Sign in on another browser or Android client to sync playback position and queue.'
-              : 'Sign in with a Unified Music account to synchronize playback sessions across your devices.'}
+              : 'Sign in with a Melody X account to synchronize playback sessions across your devices.'}
           </div>
         ) : (
           <div className="space-y-2 max-h-[210px] overflow-y-auto pr-1">

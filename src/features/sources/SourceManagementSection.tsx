@@ -317,7 +317,7 @@ export function SourceManagementSection() {
             </h3>
           </div>
           <p className="text-[12px] text-[var(--text-secondary)]">
-            Unified Music strictly avoids unauthorized scraping and audio extraction. The platforms below were evaluated and intentionally excluded until an official public API is available.
+            Melody X strictly avoids unauthorized scraping and audio extraction. The platforms below were evaluated and intentionally excluded until an official public API is available.
           </p>
           <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
             {unavailableProviders.map((item) => (

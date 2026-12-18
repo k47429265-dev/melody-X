@@ -18,7 +18,6 @@ import {
   type AppTheme,
   CLASSIC_STAGE_IDS,
   DESIGN_DIRECTION_IDS,
-  DEVELOPMENT_ROADMAP,
   type LayoutDensity,
   THEME_PALETTES,
   UI_DESIGNS,
@@ -995,54 +994,33 @@ export function SettingsScreen() {
           id="settings-about-heading"
           className="font-display text-[18px] font-semibold text-[var(--text-primary)]"
         >
-          About Unified Music
+          About Melody X
         </h2>
         <div className="design-card p-5 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 border-b border-[var(--border-subtle)] pb-4">
             <div>
               <p className="text-[12px] text-[var(--text-muted)]">Version</p>
               <p className="mt-0.5 font-mono-tabular text-[14px] font-medium text-[var(--text-primary)]">
-                1.1.1 (Phase 8.1)
+                1.0.0
               </p>
             </div>
             <div>
-              <p className="text-[12px] text-[var(--text-muted)]">Architecture</p>
+              <p className="text-[12px] text-[var(--text-muted)]">Platform</p>
               <p className="mt-0.5 text-[14px] font-medium text-[var(--text-primary)]">
-                React + Express + Supabase
+                Web &amp; Android Ready
               </p>
             </div>
             <div>
               <p className="text-[12px] text-[var(--text-muted)]">Library Storage</p>
               <p className="mt-0.5 text-[14px] font-medium text-[var(--text-primary)]">
-                {authMode === 'authenticated' ? 'Supabase Cloud + Local Cache' : 'Guest Mode (Local)'}
+                {authMode === 'authenticated' ? 'Cloud Sync + Local Cache' : 'Local Device Storage'}
               </p>
             </div>
           </div>
 
-          <ol className="divide-y divide-[var(--border-subtle)]">
-            {DEVELOPMENT_ROADMAP.map((item) => (
-              <li
-                key={item.phase}
-                className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between py-2.5"
-              >
-                <p className="text-[13px] font-medium text-[var(--text-primary)]">
-                  <span className="font-mono-tabular text-[var(--text-muted)] mr-2">
-                    0{item.phase}.
-                  </span>
-                  {item.title}
-                </p>
-                <span
-                  className={`text-[12px] font-medium whitespace-nowrap shrink-0 ${
-                    item.status === 'completed'
-                      ? 'text-[var(--accent-text)]'
-                      : 'text-[var(--text-muted)]'
-                  }`}
-                >
-                  {item.status === 'completed' ? 'Completed' : 'Pending'}
-                </span>
-              </li>
-            ))}
-          </ol>
+          <p className="text-[13px] leading-relaxed text-[var(--text-secondary)]">
+            Melody X brings unified music search, charts, synchronized lyrics, audio equalization, playlists, and cross-device playback together in a fast Web and Android experience.
+          </p>
         </div>
       </section>
     </div>

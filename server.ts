@@ -28,7 +28,7 @@ import { validateAuthorizedDirectAudioUrl } from './src/services/playback/MediaU
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const APP_VERSION = '1.1.1';
+const APP_VERSION = '1.0.0';
 
 const ALLOWED_PROVIDERS = new Set<MusicProviderId>([
   'archive',
@@ -299,7 +299,7 @@ async function startServer(): Promise<void> {
 
     res.json({
       status: 'ok',
-      service: 'unified-music-discovery-engine',
+      service: 'melody-x-api',
       version: APP_VERSION,
       environment: isProd ? 'production' : 'development',
       uptimeSec: Math.round(process.uptime()),
@@ -686,7 +686,7 @@ async function startServer(): Promise<void> {
 
   const port = Number(process.env.PORT) || 3000;
   const server = app.listen(port, '0.0.0.0', () => {
-    serverLogger.info('system', 'Unified Music server listening', {
+    serverLogger.info('system', 'Melody X server listening', {
       port,
       version: APP_VERSION,
       environment: isProd ? 'production' : 'development',
@@ -707,7 +707,7 @@ async function startServer(): Promise<void> {
 }
 
 startServer().catch((err) => {
-  serverLogger.error('system', 'Failed to start Unified Music server', {
+  serverLogger.error('system', 'Failed to start Melody X server', {
     error: err instanceof Error ? err.message : String(err),
   });
   process.exit(1);

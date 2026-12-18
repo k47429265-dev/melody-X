@@ -119,7 +119,7 @@ export function parseAndValidateImportedPlaylistJson(
   } catch {
     return {
       valid: false,
-      error: 'Invalid JSON syntax. Please select a Unified Music playlist JSON file.',
+      error: 'Invalid JSON syntax. Please select a Melody X playlist JSON file.',
       name: '',
       description: '',
       artworkUrl: null,

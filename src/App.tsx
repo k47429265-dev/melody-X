@@ -124,7 +124,7 @@ export default function App() {
   }, [currentView, reducedMotion]);
 
   return (
-    <ErrorBoundary scopeLabel="Unified Music">
+    <ErrorBoundary scopeLabel="Melody X">
       <div
         className={`flex h-dvh w-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)] ${
           reducedMotion ? 'motion-reduce' : ''

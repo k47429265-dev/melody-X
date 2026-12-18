@@ -1,15 +1,16 @@
-# Unified Music — Android Production Build Guide (Expo / EAS)
+# Melody X — Android Production Build Guide (Expo / EAS)
 
-> **Build & Store Hold:** This web workspace does not contain an Android SDK/Gradle toolchain or Expo EAS credentials, so native `.apk`/`.aab` binaries have **not** been compiled or submitted to Google Play. All Expo configuration (`app.config.ts`), EAS profiles (`eas.json`), icon/splash assets (`/assets/`), and shared TypeScript modules are prepared for execution in your Expo EAS environment.
+> **Build & Store Note:** This web workspace does not contain an Android SDK/Gradle toolchain or Expo EAS credentials, so native `.apk`/`.aab` binaries must be compiled using Expo EAS (`eas.json`). All Expo configuration (`app.config.ts`), EAS profiles (`eas.json`), icon/splash assets (`/assets/`), and shared TypeScript modules are prepared for release.
 
 ---
 
 ## 1. Pre-Configured Android Settings (`app.config.ts` & `eas.json`)
 
-- **App Name:** `Unified Music`
+- **App Name:** `Melody X`
+- **Slug:** `melody-x`
 - **Package Identifier:** `com.unifiedmusic.app`
 - **Deep Link Scheme:** `unifiedmusic://` (`unifiedmusic://auth/callback`, `unifiedmusic://auth/reset`) + Android App Links (`https://<domain>/auth/callback`, `https://<domain>/auth/reset`)
-- **Theme & Splash:** Near-black charcoal background (`#0A0A0E`) with Unified Music icon (`/assets/icon.jpg`, `/assets/adaptive-icon.jpg`, `/assets/splash-icon.jpg`)
+- **Theme & Splash:** Near-black charcoal background (`#0A0A0E`) with Melody X icon (`/assets/icon.jpg`, `/assets/adaptive-icon.jpg`, `/assets/splash-icon.jpg`)
 - **Least-Privilege Permissions:**
   - Included: `INTERNET`, `ACCESS_NETWORK_STATE`, `WAKE_LOCK`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`
   - Explicitly blocked: `RECORD_AUDIO`, `CAMERA`, `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE`, `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`

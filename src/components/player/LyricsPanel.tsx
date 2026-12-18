@@ -80,7 +80,7 @@ export function LyricsPanel({
           {result?.message ?? 'Authorized lyrics were not found for this track.'}
         </p>
         <p className="text-[11px] text-[var(--text-muted)]">
-          Unified Music uses only the open LRCLIB API and never scrapes copyrighted lyrics websites.
+          Melody X uses only the open LRCLIB API and never scrapes copyrighted lyrics websites.
         </p>
       </div>
     );

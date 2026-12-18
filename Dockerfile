@@ -1,4 +1,4 @@
-# Unified Music — Multi-stage Production Dockerfile (Cloud Run / Render / Fly.io)
+# Melody X — Multi-stage Production Dockerfile (Cloud Run / Render / Fly.io)
 # Serves both the Vite production web bundle (dist/) and the Express discovery API (/api/*).
 
 FROM node:22-alpine AS builder

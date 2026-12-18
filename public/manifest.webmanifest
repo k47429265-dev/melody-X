@@ -1,0 +1,17 @@
+{
+  "name": "Melody X",
+  "short_name": "Melody X",
+  "description": "Unified music streaming and discovery across Web and Android.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0A0A0E",
+  "theme_color": "#0A0A0E",
+  "icons": [
+    {
+      "src": "/src/assets/images/unified_music_icon_1797338233051.jpg",
+      "sizes": "1024x1024",
+      "type": "image/jpeg",
+      "purpose": "any"
+    }
+  ]
+}

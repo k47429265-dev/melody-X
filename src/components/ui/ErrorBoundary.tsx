@@ -56,7 +56,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           <AlertTriangle className="h-5 w-5" />
         </div>
         <h2 className="mt-4 font-display text-[19px] font-semibold text-[var(--text-primary)]">
-          Something went wrong in {this.props.scopeLabel ?? 'Unified Music'}
+          Something went wrong in {this.props.scopeLabel ?? 'Melody X'}
         </h2>
         <p className="mt-2 text-[13px] leading-relaxed text-[var(--text-secondary)]">
           This screen encountered an unexpected error. Your playlists, preferences, and playback

@@ -1,5 +1,5 @@
 /**
- * Unified Music — Expo / Android Production Configuration (EAS Ready)
+ * Melody X — Expo / Android Production Configuration (EAS Ready)
  *
  * Keeps zero private secrets in source code; reads only public EXPO_PUBLIC_*
  * configuration at build time for the companion Expo / React Native Android app.
@@ -65,8 +65,8 @@ export function createExpoConfig(): UnifiedExpoConfig {
   );
 
   return {
-    name: 'Unified Music',
-    slug: 'unified-music',
+    name: 'Melody X',
+    slug: 'melody-x',
     version: '1.0.0',
     orientation: 'portrait',
     scheme: 'unifiedmusic',
