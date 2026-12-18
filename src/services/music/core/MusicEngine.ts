@@ -269,11 +269,14 @@ function computeTrackRelevanceScore(
     score -= 220;
   }
 
-  // Quality & metadata completeness tie-breakers
+  // Quality & metadata completeness tie-breakers (strongly prefer full-length streams over 30s previews)
+  const isPreviewClip =
+    track.metadata?.isPreviewStream === true ||
+    (track.providerId === 'itunes' && track.playbackType === 'direct-audio');
   if (track.playbackType === 'direct-audio') {
-    score += 35;
+    score += isPreviewClip ? 8 : 42;
   } else if (track.playbackType === 'official-embed') {
-    score += 18;
+    score += 30;
   }
   if (track.artworkUrl) {
     score += 14;
@@ -700,7 +703,7 @@ export class MusicEngine {
     const sortedArtists = sortArtists(dedupArtists.items, sort, query, artistProviderRanks);
 
     const hadError = providerStatuses.some(
-      (s) => s.status === 'error' || s.status === 'timeout' || s.status === 'rate-limited',
+      (s) => s.status === 'error' || s.status === 'timeout',
     );
     const hadSuccess = providerStatuses.some(
       (s) => s.status === 'success' || s.status === 'partial',

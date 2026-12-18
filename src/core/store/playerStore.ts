@@ -7,6 +7,8 @@ import {
   type RestoreSessionPayload,
 } from '../../services/continuity/PlaybackSessionSync';
 import type { TrackAlternateSource } from '../../services/music/core/types';
+import { musicApiClient } from '../../services/music/client/MusicApiClient';
+import { isPreviewPlaybackSource, unifiedTrackToAlternateSource } from '../../services/music/core/CanonicalTrackIdentity';
 import { usePersonalizationStore } from '../../services/personalization/personalizationStore';
 import {
   createPlaybackController,
@@ -25,6 +27,7 @@ import { upsertPlaybackSessionToCloud } from '../../services/supabase/personaliz
 
 const controllerInstance: PlaybackControllerInstance = createPlaybackController({
   initialQueue: [],
+  resolveFullTrack: resolveFullLengthTrack,
 });
 
 // Synchronize persisted Web Audio equalizer settings immediately and on updates
@@ -95,6 +98,156 @@ const initialSnap = controllerInstance.manager.getSnapshot();
 let lastSessionSyncAt = 0;
 let lastSyncedTrackId: string | null = null;
 let lastSyncedPlaying = false;
+
+function isTrackPreviewOnly(track: PlayableTrack): boolean {
+  return (
+    track.isPreviewOnly === true ||
+    (track.providerId === 'itunes' && track.playbackMethod === 'direct-audio')
+  );
+}
+
+function promoteFullAlternateIfPresent(track: PlayableTrack): PlayableTrack {
+  const fullAlt = (track.alternateSources ?? []).find(
+    (alt) =>
+      alt.availability === 'available' &&
+      alt.isPreviewStream !== true &&
+      !(alt.providerId === 'itunes' && alt.playbackType === 'direct-audio') &&
+      ((alt.playbackType === 'direct-audio' && Boolean(alt.streamUrl)) ||
+        (alt.playbackType === 'official-embed' && Boolean(alt.embedUrl || alt.sourceUrl))),
+  );
+  if (!fullAlt) return track;
+
+  const fallbackAlt: TrackAlternateSource = {
+    id: track.id,
+    providerId: track.musicProviderId ?? (track.providerId === 'internet-archive' ? 'archive' : track.providerId === 'placeholder' ? 'mock' : track.providerId),
+    providerTrackId: track.providerTrackId ?? track.id,
+    sourceUrl: track.sourceUrl,
+    streamUrl: track.streamUrl ?? null,
+    embedUrl: track.embedUrl ?? null,
+    playbackType: track.playbackMethod === 'placeholder' ? 'mock-demo' : track.playbackMethod,
+    availability: track.availabilityStatus === 'placeholder' ? 'mock' : track.availabilityStatus,
+    isPreviewStream: true,
+  };
+
+  return {
+    ...track,
+    id: fullAlt.id,
+    providerId:
+      fullAlt.providerId === 'archive'
+        ? 'internet-archive'
+        : fullAlt.providerId === 'mock'
+          ? 'placeholder'
+          : fullAlt.providerId,
+    musicProviderId: fullAlt.providerId,
+    providerTrackId: fullAlt.providerTrackId,
+    playbackMethod:
+      fullAlt.playbackType === 'direct-audio'
+        ? 'direct-audio'
+        : fullAlt.playbackType === 'official-embed'
+          ? 'official-embed'
+          : 'external-link',
+    sourceUrl: fullAlt.sourceUrl,
+    streamUrl: fullAlt.streamUrl ?? null,
+    embedUrl: fullAlt.embedUrl ?? null,
+    isPreviewOnly: false,
+    alternateSources: [
+      ...(track.alternateSources ?? []).filter((a) => a.id !== fullAlt.id),
+      fallbackAlt,
+    ],
+  };
+}
+
+async function resolveFullLengthTrack(track: PlayableTrack): Promise<PlayableTrack> {
+  if (!isTrackPreviewOnly(track)) {
+    return track;
+  }
+
+  const fromExisting = promoteFullAlternateIfPresent(track);
+  if (!isTrackPreviewOnly(fromExisting)) {
+    return fromExisting;
+  }
+
+  if (typeof window === 'undefined') {
+    return track;
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2800);
+    const fullUnified = await musicApiClient
+      .resolveFullSource({
+        title: track.title,
+        artist: track.artist,
+        durationSec: track.durationSec > 0 ? track.durationSec : undefined,
+        signal: controller.signal,
+      })
+      .finally(() => clearTimeout(timer));
+
+    if (!fullUnified || isPreviewPlaybackSource(fullUnified)) {
+      return track;
+    }
+
+    const previewFallback: TrackAlternateSource = {
+      id: track.id,
+      providerId: track.musicProviderId ?? 'itunes',
+      providerTrackId: track.providerTrackId ?? track.id,
+      sourceUrl: track.sourceUrl,
+      streamUrl: track.streamUrl ?? null,
+      embedUrl: track.embedUrl ?? null,
+      playbackType: track.playbackMethod === 'placeholder' ? 'mock-demo' : track.playbackMethod,
+      availability: track.availabilityStatus === 'placeholder' ? 'mock' : track.availabilityStatus,
+      isPreviewStream: true,
+    };
+
+    const existingAlts = track.alternateSources ?? [];
+    const nextAlts = [
+      ...existingAlts.filter((a) => a.id !== fullUnified.id && a.id !== previewFallback.id),
+      previewFallback,
+    ];
+
+    const fullEmbed =
+      typeof fullUnified.metadata.embedUrl === 'string'
+        ? fullUnified.metadata.embedUrl
+        : null;
+    const fullStream =
+      typeof fullUnified.metadata.audioStreamUrl === 'string'
+        ? fullUnified.metadata.audioStreamUrl
+        : typeof fullUnified.metadata.directAudioUrl === 'string'
+          ? fullUnified.metadata.directAudioUrl
+          : null;
+
+    if (!fullEmbed && !fullStream) {
+      return track;
+    }
+
+    return {
+      ...track,
+      id: fullUnified.id,
+      providerId:
+        fullUnified.providerId === 'archive'
+          ? 'internet-archive'
+          : fullUnified.providerId === 'mock'
+            ? 'placeholder'
+            : fullUnified.providerId,
+      musicProviderId: fullUnified.providerId,
+      providerTrackId: fullUnified.providerTrackId,
+      playbackMethod: fullUnified.playbackType === 'direct-audio' ? 'direct-audio' : 'official-embed',
+      sourceUrl: fullUnified.sourceUrl ?? track.sourceUrl,
+      streamUrl: fullStream,
+      embedUrl: fullEmbed,
+      durationSec: track.durationSec > 0 ? track.durationSec : fullUnified.duration ?? 0,
+      isPreviewOnly: false,
+      alternateSources: [
+        ...nextAlts,
+        ...(fullUnified.alternateSources ?? []).filter(
+          (a) => a.id !== fullUnified.id && a.id !== unifiedTrackToAlternateSource(fullUnified).id,
+        ),
+      ],
+    };
+  } catch {
+    return track;
+  }
+}
 
 export const usePlayerStore = create<PlayerState>((set, get) => {
   controllerInstance.manager.subscribe((snap) => {
@@ -217,7 +370,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       const discovered = usePersonalizationStore.getState().discoveredTracks;
       const fromDiscovered = discovered.find((t) => t.id === trackId);
       if (fromDiscovered) {
-        void controllerInstance.manager.playTrack(
+        get().playTrack(
           fromDiscovered,
           discovered,
           fromDiscovered.album || 'Discovered',

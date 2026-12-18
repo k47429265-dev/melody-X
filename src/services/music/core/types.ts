@@ -107,6 +107,7 @@ export interface TrackAlternateSource {
   readonly embedUrl?: string | null;
   readonly playbackType: MusicPlaybackType;
   readonly availability: MusicAvailability;
+  readonly isPreviewStream?: boolean;
   readonly rights?: TrackRightsMetadata;
 }
 

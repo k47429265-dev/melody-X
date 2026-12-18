@@ -53,47 +53,138 @@ const clientSearchCache = new Map<
   { expiresAt: number; value: UnifiedSearchResponse }
 >();
 
-function resolveApiBaseUrl(): string {
-  const metaEnv =
-    typeof import.meta !== 'undefined' &&
-    (import.meta as unknown as { env?: Record<string, string | undefined> }).env
-      ? (import.meta as unknown as { env: Record<string, string | undefined> }).env
-      : {};
-  const raw = (
-    metaEnv.VITE_API_BASE_URL ??
-    metaEnv.EXPO_PUBLIC_API_BASE_URL ??
-    ''
-  ).trim();
-  if (!raw) return '';
-  try {
-    const parsed = new URL(raw);
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-      return parsed.origin + parsed.pathname.replace(/\/+$/, '');
-    }
-  } catch {
-    // Fallback to same-origin when malformed
-  }
-  return '';
+const LOCALHOST_HOSTNAMES = new Set([
+  'localhost',
+  '127.0.0.1',
+  '::1',
+  '[::1]',
+  '0.0.0.0',
+]);
+
+function isLocalhostHostname(hostname: string): boolean {
+  return LOCALHOST_HOSTNAMES.has(hostname.trim().toLowerCase());
 }
 
-function buildApiUrl(pathname: string): URL {
-  const base = resolveApiBaseUrl();
+export interface ApiBaseUrlResolveOptions {
+  readonly env?: Record<string, unknown>;
+  readonly browserLocation?: {
+    readonly origin?: string;
+    readonly hostname?: string;
+  } | null;
+}
+
+export function resolveApiBaseUrl(options?: ApiBaseUrlResolveOptions): string {
+  const metaEnv =
+    options?.env ??
+    (typeof import.meta !== 'undefined' &&
+    (import.meta as unknown as { env?: Record<string, unknown> }).env
+      ? (import.meta as unknown as { env: Record<string, unknown> }).env
+      : {});
+
+  const raw = String(
+    metaEnv.VITE_API_BASE_URL ??
+      metaEnv.EXPO_PUBLIC_API_BASE_URL ??
+      '',
+  ).trim();
+
+  if (!raw) return '';
+
+  const locationObj =
+    options?.browserLocation !== undefined
+      ? options.browserLocation
+      : typeof window !== 'undefined'
+        ? window.location
+        : null;
+
+  const isNonLocalBrowser =
+    Boolean(locationObj?.hostname) && !isLocalhostHostname(locationObj?.hostname ?? '');
+  const isProdEnv = metaEnv.PROD === true || metaEnv.NODE_ENV === 'production';
+
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return '';
+    }
+    // Never allow production builds or non-localhost origins to target visitor localhost
+    if ((isNonLocalBrowser || isProdEnv) && isLocalhostHostname(parsed.hostname)) {
+      return '';
+    }
+    return parsed.origin + parsed.pathname.replace(/\/+$/, '');
+  } catch {
+    // Fallback to same-origin when malformed or relative
+    return '';
+  }
+}
+
+export function buildApiUrl(
+  pathname: string,
+  options?: ApiBaseUrlResolveOptions,
+): URL {
+  const base = resolveApiBaseUrl(options);
   if (base) {
     return new URL(`${base}${pathname}`);
   }
+  const locationOrigin =
+    options?.browserLocation !== undefined
+      ? options.browserLocation?.origin
+      : typeof window !== 'undefined'
+        ? window.location?.origin
+        : undefined;
+
   const origin =
-    typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
+    locationOrigin && locationOrigin !== 'null'
+      ? locationOrigin
       : 'http://localhost:3000';
   return new URL(pathname, origin);
 }
 
+async function parseApiJsonResponse<T>(
+  response: Response,
+  endpointLabel: string,
+): Promise<T> {
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+
+  if (!response.ok) {
+    let serverMessage = `${endpointLabel} failed (HTTP ${response.status}).`;
+    if (contentType.includes('application/json')) {
+      try {
+        const body = (await response.json()) as { error?: { message?: string } };
+        if (body?.error?.message) {
+          serverMessage = body.error.message;
+        }
+      } catch {
+        // Keep HTTP status diagnostic
+      }
+    } else if (response.status === 404) {
+      serverMessage = `${endpointLabel} endpoint was not found (HTTP 404).`;
+    } else if (response.status === 504) {
+      serverMessage = `${endpointLabel} timed out waiting for music sources (HTTP 504). Please try again.`;
+    }
+    recordClientEvent('warn', 'search', serverMessage, {
+      status: response.status,
+    });
+    throw new Error(serverMessage);
+  }
+
+  if (contentType.includes('text/html')) {
+    const diagnostic = `${endpointLabel} returned HTML instead of JSON. Check API route deployment.`;
+    recordClientEvent('error', 'search', diagnostic, { status: response.status });
+    throw new Error(diagnostic);
+  }
+
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new Error(`${endpointLabel} returned unreadable data. Please try again.`);
+  }
+}
+
 /**
- * Browser- & Expo-safe client for the Unified Music Discovery Engine.
+ * Browser- & Expo-safe client for the Melody X Discovery Engine.
  * Communicates with the Express proxy (`/api/music/*`, or configured
  * `VITE_API_BASE_URL` / `EXPO_PUBLIC_API_BASE_URL`) so provider credentials
  * never touch client bundles. Gracefully falls back to local MockProvider only
- * if the backend API is unreachable (e.g. offline mode).
+ * if explicitly requested.
  */
 export const musicApiClient = {
   clearCache(): void {
@@ -108,14 +199,10 @@ export const musicApiClient = {
         signal,
       });
 
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-
-      const data = (await response.json()) as {
+      const data = await parseApiJsonResponse<{
         providers?: MusicProviderInfo[];
         unavailableProviders?: UnavailableProviderRecord[];
-      };
+      }>(response, 'Music providers lookup');
 
       if (!Array.isArray(data.providers)) {
         throw new Error('Malformed providers payload');
@@ -146,10 +233,10 @@ export const musicApiClient = {
       headers: { Accept: 'application/json' },
       signal,
     });
-    if (!response.ok) {
-      throw new Error(`Unable to fetch provider health (HTTP ${response.status}).`);
-    }
-    return (await response.json()) as ProviderHealthApiResponse;
+    return parseApiJsonResponse<ProviderHealthApiResponse>(
+      response,
+      'Provider health check',
+    );
   },
 
   async getLatestSongs(options?: {
@@ -165,10 +252,10 @@ export const musicApiClient = {
       headers: { Accept: 'application/json' },
       signal: options?.signal,
     });
-    if (!response.ok) {
-      throw new Error(`Unable to load latest songs charts (HTTP ${response.status}).`);
-    }
-    return (await response.json()) as LatestSongsResponse;
+    return parseApiJsonResponse<LatestSongsResponse>(
+      response,
+      'Latest songs charts',
+    );
   },
 
   async search(params: SearchApiParams): Promise<UnifiedSearchResponse> {
@@ -228,23 +315,19 @@ export const musicApiClient = {
         signal: params.signal,
       });
 
-      if (!response.ok) {
-        let serverMessage = 'Unable to complete music discovery search right now.';
-        try {
-          const body = (await response.json()) as { error?: { message?: string } };
-          if (body?.error?.message) {
-            serverMessage = body.error.message;
-          }
-        } catch {
-          // Ignore non-JSON error body
-        }
-        recordClientEvent('warn', 'search', serverMessage, {
-          status: response.status,
-        });
-        throw new Error(serverMessage);
+      const payload = await parseApiJsonResponse<UnifiedSearchResponse>(
+        response,
+        'Music search',
+      );
+      if (
+        !payload ||
+        !Array.isArray(payload.tracks) ||
+        !Array.isArray(payload.albums) ||
+        !Array.isArray(payload.artists)
+      ) {
+        throw new Error('Music search returned an incomplete response.');
       }
 
-      const payload = (await response.json()) as UnifiedSearchResponse;
       if (!payload.partialFailure) {
         if (clientSearchCache.size >= CLIENT_CACHE_MAX) {
           const oldest = clientSearchCache.keys().next().value;
@@ -300,18 +383,47 @@ export const musicApiClient = {
       },
     );
 
-    if (!response.ok) {
-      throw new Error(`Unable to resolve track playback metadata (HTTP ${response.status}).`);
-    }
-
-    const payload = (await response.json()) as {
+    const payload = await parseApiJsonResponse<{
       supported?: boolean;
       item?: import('../core/types').UnifiedTrack | null;
-    };
+    }>(response, 'Track playback lookup');
 
     return {
       supported: Boolean(payload.supported),
       item: payload.item ?? null,
     };
+  },
+
+  async resolveFullSource(params: {
+    title: string;
+    artist: string;
+    durationSec?: number;
+    signal?: AbortSignal;
+  }): Promise<import('../core/types').UnifiedTrack | null> {
+    const title = params.title.trim();
+    const artist = params.artist.trim();
+    if (!title || !artist) return null;
+
+    const url = buildApiUrl('/api/music/full-source');
+    url.searchParams.set('title', title);
+    url.searchParams.set('artist', artist);
+    if (params.durationSec && params.durationSec > 0) {
+      url.searchParams.set('duration', String(Math.round(params.durationSec)));
+    }
+
+    try {
+      const response = await fetch(url.toString(), {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: params.signal,
+      });
+      if (!response.ok) return null;
+      const payload = await parseApiJsonResponse<{
+        track?: import('../core/types').UnifiedTrack | null;
+      }>(response, 'Full track lookup');
+      return payload.track ?? null;
+    } catch {
+      return null;
+    }
   },
 };

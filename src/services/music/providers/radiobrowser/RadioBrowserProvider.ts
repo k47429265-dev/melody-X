@@ -124,10 +124,16 @@ export class RadioBrowserProvider implements MusicProvider {
             offset: String(offset),
           },
           params.signal,
-        ).catch(() => [] as RadioBrowserStationRaw[])
+        )
       : Promise.resolve([] as RadioBrowserStationRaw[]);
 
-    const [byName, byTag] = await Promise.all([namePromise, tagPromise]);
+    const [nameSettled, tagSettled] = await Promise.allSettled([namePromise, tagPromise]);
+    if (nameSettled.status === 'rejected' && (!shouldAlsoQueryTag || tagSettled.status === 'rejected')) {
+      throw nameSettled.reason;
+    }
+
+    const byName = nameSettled.status === 'fulfilled' ? nameSettled.value : [];
+    const byTag = tagSettled.status === 'fulfilled' ? tagSettled.value : [];
 
     const seen = new Set<string>();
     const combined: RadioBrowserStationRaw[] = [];

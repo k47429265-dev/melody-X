@@ -91,6 +91,9 @@ export function EmbeddedPlayerHost() {
             rel: 0,
             modestbranding: 1,
             playsinline: 1,
+            ...(typeof window !== 'undefined' && window.location.origin.startsWith('http')
+              ? { origin: window.location.origin }
+              : {}),
           },
           events: {
             onReady: (e) => {

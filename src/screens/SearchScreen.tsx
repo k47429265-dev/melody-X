@@ -215,7 +215,11 @@ export function SearchScreen() {
         }
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError') return;
-        setErrorMessage('Unable to complete search right now. Please try again.');
+        const message =
+          err instanceof Error && err.message.trim()
+            ? err.message
+            : 'Unable to complete search right now. Please try again.';
+        setErrorMessage(message);
         if (!append) {
           setSearchResponse(null);
           setTracks([]);

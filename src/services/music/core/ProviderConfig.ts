@@ -60,6 +60,18 @@ function readEnv(key: string): string | undefined {
   return value && value.length > 0 ? value : undefined;
 }
 
+function resolveDefaultTimeoutMs(): number {
+  const rawOverride = readEnv('PROVIDER_TIMEOUT_MS');
+  if (rawOverride) {
+    const parsed = Number.parseInt(rawOverride, 10);
+    if (Number.isFinite(parsed)) {
+      return Math.min(Math.max(parsed, 1500), 15_000);
+    }
+  }
+  const isServerless = Boolean(readEnv('VERCEL') || readEnv('AWS_LAMBDA_FUNCTION_NAME'));
+  return isServerless ? 5500 : 7500;
+}
+
 /**
  * Reads provider configuration exclusively from server-side environment variables.
  * Never exposes secret values in browser bundles or public config responses.
@@ -87,7 +99,7 @@ export function loadServerProviderSettings(): ProviderRuntimeSettings {
       soundcloud: true,
       mock: true,
     },
-    defaultTimeoutMs: 7500,
+    defaultTimeoutMs: resolveDefaultTimeoutMs(),
     defaultLimit: 12,
     cacheTtlMs: 60_000,
     credentials: {

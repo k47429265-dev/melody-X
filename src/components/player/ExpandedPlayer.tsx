@@ -393,7 +393,7 @@ export function ExpandedPlayer() {
 
             {/* Playback mode */}
             <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--text-muted)]">
-              <span>{capabilities.modeLabel}</span>
+              <span>{currentTrack.isPreviewOnly ? '30s Preview' : capabilities.modeLabel}</span>
             </div>
 
             {capabilities.limitationNote && (

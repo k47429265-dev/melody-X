@@ -194,7 +194,7 @@ export class OpenverseProvider implements MusicProvider {
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
         Accept: 'application/json',
-        'User-Agent': 'UnifiedMusic/0.6.0 (Open Audio Discovery)',
+        'User-Agent': 'MelodyX/1.0 (Open Audio Discovery)',
       },
       body: body.toString(),
       signal,
@@ -229,7 +229,7 @@ export class OpenverseProvider implements MusicProvider {
 
     const headers: Record<string, string> = {
       Accept: 'application/json',
-      'User-Agent': 'UnifiedMusic/0.6.0 (Open Audio Discovery)',
+      'User-Agent': 'MelodyX/1.0 (Open Audio Discovery)',
     };
 
     const bearer = await this.getOptionalBearerToken(signal);
@@ -248,12 +248,23 @@ export class OpenverseProvider implements MusicProvider {
     }
 
     if (!response.ok) {
-      throw classifyHttpStatus(
+      const classified = classifyHttpStatus(
         response.status,
         this.id,
         'Openverse Audio',
         response.headers.get('Retry-After'),
       );
+      if (response.status === 429 && !bearer) {
+        throw new MusicEngineError({
+          code: classified.code,
+          message: classified.message,
+          providerId: this.id,
+          retryable: true,
+          httpStatus: 429,
+          retryAfterSec: Math.max(classified.retryAfterSec ?? 0, 180),
+        });
+      }
+      throw classified;
     }
 
     const payload = (await response.json()) as T | null;

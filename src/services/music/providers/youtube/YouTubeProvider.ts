@@ -28,6 +28,11 @@ import type {
   YouTubeVideoItem,
   YouTubeVideosResponse,
 } from './youtube.types';
+import {
+  mapPublicVideoToUnifiedTrack,
+  searchYouTubePublicVideos,
+} from './YouTubePublicDiscovery';
+import { extractValidYouTubeVideoId } from '../../../playback/MediaUrlValidator';
 
 const YOUTUBE_API_BASE = 'https://www.googleapis.com/youtube/v3';
 
@@ -83,43 +88,63 @@ export class YouTubeProvider implements MusicProvider {
   }
 
   getProviderInfo(): MusicProviderInfo {
-    const configured = Boolean(this.apiKey);
+    const hasApiKey = Boolean(this.apiKey);
     return {
       id: this.id,
       displayName: 'YouTube',
-      description: 'Official YouTube Data API v3 music video & channel discovery (official embed playback only).',
+      description:
+        'Full-length music discovery with official YouTube IFrame Player embeds (zero-key public search active; optional YOUTUBE_DATA_API_KEY enables channel & Data API v3 quota).',
       officialDocsUrl: 'https://developers.google.com/youtube/v3',
-      integrationStatus: configured
-        ? 'configured-and-tested'
-        : 'implemented-not-configured',
-      lifecycleStatus: configured ? 'configured' : 'requires-credentials',
+      integrationStatus: 'configured-and-tested',
+      lifecycleStatus: 'configured',
       licensingSummary:
         'Provider-restricted YouTube Terms of Service; playback strictly via official YouTube IFrame Player embed (no audio extraction).',
       attributionPolicy:
         'Preserves video title, channel attribution, and canonical youtube.com/watch link.',
-      rateLimitSummary:
-        'Requires YOUTUBE_DATA_API_KEY; default Google Cloud quota is 10,000 units/day (100 units per search).',
+      rateLimitSummary: hasApiKey
+        ? 'YouTube Data API v3 key configured (10,000 units/day default quota).'
+        : 'Zero-key public full-track discovery active; optional YOUTUBE_DATA_API_KEY unlocks official Data API v3.',
       enabled: this.enabled,
-      configured,
-      requiresCredentials: true,
-      requiredEnvVars: ['YOUTUBE_DATA_API_KEY'],
+      configured: true,
+      requiresCredentials: false,
+      requiredEnvVars: [],
+      optionalEnvVars: ['YOUTUBE_DATA_API_KEY'],
       limitations: [
-        'Requires YOUTUBE_DATA_API_KEY on the server; search queries consume 100 quota units per request.',
         'Playback is strictly via the official YouTube IFrame Player embed — audio extraction is prohibited.',
         'Does not expose a canonical album catalog endpoint (searchAlbums/getAlbum return unsupported).',
         'Uses token-based pagination natively; numeric page > 1 returns empty rather than duplicating results.',
       ],
       isMock: false,
-      capabilities: this.getCapabilities(),
+      capabilities: {
+        ...this.getCapabilities(),
+        searchArtists: hasApiKey,
+        getArtist: hasApiKey,
+      },
     };
   }
 
   async searchTracks(
     params: ProviderSearchParams,
   ): Promise<ProviderListResult<UnifiedTrack>> {
-    // YouTube Data API v3 uses opaque pageTokens rather than numeric page offsets.
+    // YouTube pagination uses opaque pageTokens rather than numeric offsets.
     if (params.page > 1) {
       return { supported: true, items: [], hasMore: false };
+    }
+
+    if (!this.apiKey) {
+      const publicCandidates = await searchYouTubePublicVideos({
+        query: `${params.query} official audio`,
+        limit: Math.min(Math.max(params.limit, 1), 15),
+        fetchFn: this.fetchFn,
+        signal: params.signal,
+      });
+      const items = publicCandidates.map(mapPublicVideoToUnifiedTrack);
+      return {
+        supported: true,
+        items,
+        total: items.length,
+        hasMore: false,
+      };
     }
 
     const searchData = await this.request<YouTubeSearchResponse>(
@@ -188,6 +213,11 @@ export class YouTubeProvider implements MusicProvider {
   async searchArtists(
     params: ProviderSearchParams,
   ): Promise<ProviderListResult<UnifiedArtist>> {
+    if (!this.apiKey) {
+      return unsupportedListResult(
+        'YouTube channel search requires YOUTUBE_DATA_API_KEY.',
+      );
+    }
     if (params.page > 1) {
       return { supported: true, items: [], hasMore: false };
     }
@@ -236,6 +266,35 @@ export class YouTubeProvider implements MusicProvider {
     providerTrackId: string,
     signal?: AbortSignal,
   ): Promise<ProviderSingleResult<UnifiedTrack>> {
+    if (!this.apiKey) {
+      const videoId = extractValidYouTubeVideoId(providerTrackId);
+      if (!videoId) return { supported: true, item: null };
+      const oembedRes = await this.fetchFn(
+        `https://www.youtube.com/oembed?url=${encodeURIComponent(
+          `https://www.youtube.com/watch?v=${videoId}`,
+        )}&format=json`,
+        { method: 'GET', headers: { Accept: 'application/json' }, signal },
+      );
+      if (!oembedRes.ok) return { supported: true, item: null };
+      const meta = (await oembedRes.json()) as {
+        title?: string;
+        author_name?: string;
+        thumbnail_url?: string;
+      };
+      return {
+        supported: true,
+        item: this.mapVideoToTrack(
+          videoId,
+          {
+            title: meta.title ?? 'YouTube Track',
+            channelTitle: meta.author_name ?? 'YouTube Creator',
+            thumbnails: meta.thumbnail_url ? { high: { url: meta.thumbnail_url } } : undefined,
+          },
+          undefined,
+        ),
+      };
+    }
+
     const data = await this.request<YouTubeVideosResponse>(
       '/videos',
       {

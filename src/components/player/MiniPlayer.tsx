@@ -80,7 +80,9 @@ export function MiniPlayer() {
         ? 'Buffering...'
         : status === 'external'
           ? 'External Only'
-          : capabilities.modeLabel;
+          : currentTrack.isPreviewOnly
+            ? '30s Preview'
+            : capabilities.modeLabel;
 
   const playerContainerClass =
     uiDesign === 'liquid-glass'

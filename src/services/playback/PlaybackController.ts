@@ -26,6 +26,7 @@ export interface PlaybackControllerInstance {
 export function createPlaybackController(options?: {
   initialQueue?: readonly PlayableTrack[];
   onTrackPlayed?: (track: PlayableTrack) => void;
+  resolveFullTrack?: (track: PlayableTrack) => Promise<PlayableTrack>;
 }): PlaybackControllerInstance {
   const registry = new PlaybackRegistry();
 
@@ -58,6 +59,7 @@ export function createPlaybackController(options?: {
     initialVolume: 0.78,
     initialContextLabel: initialQueue.length > 0 ? 'Queue' : '',
     onTrackPlayed: options?.onTrackPlayed,
+    resolveFullTrack: options?.resolveFullTrack,
   });
 
   return {

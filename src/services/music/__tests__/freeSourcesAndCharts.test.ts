@@ -349,8 +349,15 @@ describe('Free Zero-Key Providers & Spotify / YouTube Music Latest Charts', () =
     assert.equal(first.fromCache, false);
     assert.equal(spotifyHits, 1);
     assert.ok(first.globalCharts.length >= 2);
-    // Both chart entries should be enriched into immediately playable direct-audio previews
-    assert.equal(first.globalCharts[0].playbackType, 'direct-audio');
+    // Full-length official-embed stays primary when available, with 30s preview retained as alternate fallback
+    assert.equal(first.globalCharts[0].playbackType, 'official-embed');
+    assert.ok(
+      first.globalCharts[0].alternateSources?.some(
+        (alt) => alt.providerId === 'itunes' && alt.isPreviewStream === true,
+      ),
+    );
+    // Tracks without an embed/full match fall back to playable iTunes preview
+    assert.equal(first.globalCharts[1].playbackType, 'direct-audio');
     assert.ok(first.referenceSources.some((s) => s.id === 'spotify' && s.status === 'ok'));
     assert.ok(first.referenceSources.some((s) => s.id === 'youtube-music' && s.status === 'ok'));
 

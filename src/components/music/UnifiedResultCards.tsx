@@ -12,6 +12,7 @@ import {
   cleanDisplayTitle,
   computeCanonicalTrackId,
   extractNormalizedIsrc,
+  isPreviewPlaybackSource,
 } from '../../services/music/core/CanonicalTrackIdentity';
 import type {
   MusicProviderId,
@@ -130,6 +131,7 @@ export function unifiedTrackToDemoTrack(
     sourceUrl: track.sourceUrl,
     streamUrl,
     embedUrl,
+    isPreviewOnly: isPreviewPlaybackSource(track),
     alternateSources: track.alternateSources,
     availabilityStatus:
       track.availability === 'mock'

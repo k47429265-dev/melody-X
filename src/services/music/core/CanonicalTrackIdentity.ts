@@ -469,18 +469,45 @@ export function areTrackRecordsSameRecording(
   return true;
 }
 
+export function isPreviewPlaybackSource(source: {
+  readonly providerId?: string;
+  readonly playbackType?: MusicPlaybackType;
+  readonly isPreviewStream?: boolean;
+  readonly metadata?: Readonly<Record<string, unknown>>;
+  readonly rights?: TrackRightsMetadata;
+}): boolean {
+  if (source.isPreviewStream === true) return true;
+  if (source.metadata?.isPreviewStream === true) return true;
+  if (source.providerId === 'itunes' && source.playbackType === 'direct-audio') {
+    return true;
+  }
+  if (
+    source.rights?.licenseName &&
+    /\b30s\b|\b30-second\b|\bpreview\b/i.test(source.rights.licenseName)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /**
- * Scores a playback source so canonical merging always selects the best eligible
- * in-app listening experience first while preserving all others as internal fallbacks.
+ * Scores a playback source so canonical merging always selects full-length
+ * eligible listening experiences first (full direct-audio > full official-embed >
+ * 30s preview clip > external-link) while keeping all others as internal fallbacks.
  */
 export function scorePlaybackSourcePriority(source: {
+  readonly providerId?: string;
   readonly playbackType: MusicPlaybackType;
   readonly availability: MusicAvailability;
   readonly artworkUrl?: string | null;
   readonly duration?: number | null;
   readonly album?: string | null;
+  readonly isPreviewStream?: boolean;
+  readonly metadata?: Readonly<Record<string, unknown>>;
+  readonly rights?: TrackRightsMetadata;
 }): number {
   let score = 0;
+  const isPreview = isPreviewPlaybackSource(source);
 
   if (source.availability === 'available') {
     score += 50;
@@ -492,10 +519,10 @@ export function scorePlaybackSourcePriority(source: {
 
   switch (source.playbackType) {
     case 'direct-audio':
-      score += 100;
+      score += isPreview ? 55 : 100;
       break;
     case 'official-embed':
-      score += 65;
+      score += 85;
       break;
     case 'external-link':
       score += 30;
@@ -562,6 +589,7 @@ export function extractEmbedUrlFromMetadata(
 }
 
 export function unifiedTrackToAlternateSource(track: UnifiedTrack): TrackAlternateSource {
+  const isPreviewStream = isPreviewPlaybackSource(track);
   return {
     id: track.id,
     providerId: track.providerId,
@@ -571,6 +599,7 @@ export function unifiedTrackToAlternateSource(track: UnifiedTrack): TrackAlterna
     embedUrl: extractEmbedUrlFromMetadata(track.metadata),
     playbackType: track.playbackType,
     availability: track.availability,
+    ...(isPreviewStream ? { isPreviewStream: true } : {}),
     ...(track.rights ? { rights: track.rights } : {}),
   };
 }

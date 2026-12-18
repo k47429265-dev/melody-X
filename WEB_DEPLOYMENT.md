@@ -12,23 +12,19 @@ Melody X consists of two tightly integrated pieces:
 
 | Platform | Best Use Case | Pros | Trade-offs |
 | :--- | :--- | :--- | :--- |
-| **Google Cloud Run / Render / Fly.io (Recommended)** | **Full-stack single deployment** using the included `Dockerfile` (`server.ts` serves both `dist/` and `/api/*`). | Zero CORS complexity (same-origin `/api/*`), keeps all provider secrets on the server, built-in HTTPS, supports `/api/health` checks, scale-to-zero on Cloud Run. | Cold starts (~1–2s) if min-instances is 0; in-memory search cache and rate limiter are per-instance. |
-| **Vercel (`vercel.json` included)** | **Frontend SPA CDN** paired with a hosted Node API URL (`VITE_API_BASE_URL`). | Global edge CDN, instant previews, clean SPA rewrites and security headers pre-configured in `vercel.json`. | Static hosting does not run the long-lived `server.ts` Express server directly unless `/api/*` is deployed to Cloud Run/Render or ported to serverless functions. |
-| **Netlify (`netlify.toml` included)** | **Frontend SPA CDN** paired with a hosted Node API URL (`VITE_API_BASE_URL`). | Simple Git deploy, SPA fallback redirect and security headers pre-configured in `netlify.toml`. | Same as Vercel: requires hosting the `/api/*` backend separately or setting `VITE_API_BASE_URL`. |
+| **Vercel (`vercel.json` + `api/index.ts`) (Recommended)** | **Full-stack single deployment** serving static Vite (`dist/`) on Edge CDN and Express `/api/*` via Serverless Function (`api/index.ts`). | Same-origin `/api/*` (no CORS issues), keeps all provider secrets server-side, instant preview URLs, pre-configured SPA rewrites and security headers. | Serverless function default 10s execution budget on Hobby plans; in-memory search cache and rate limiter are per warm function instance. |
+| **Google Cloud Run / Render / Fly.io** | **Full-stack container deployment** using the included `Dockerfile` (`server.ts` serves both `dist/` and `/api/*`). | Long-lived Node HTTP server, same-origin `/api/*`, keeps all provider secrets on the server, built-in HTTPS, supports `/api/health` checks. | Cold starts (~1–2s) if min-instances is 0; in-memory search cache and rate limiter are per-instance. |
+| **Netlify (`netlify.toml` included)** | **Frontend SPA CDN** paired with a hosted Node API URL (`VITE_API_BASE_URL`). | Simple Git deploy, SPA fallback redirect and security headers pre-configured in `netlify.toml`. | Static hosting requires hosting the `/api/*` backend separately and setting `VITE_API_BASE_URL`. |
 
 ---
 
 ## 2. Required Production Environment Variables
 
-### Server-Side Variables (Cloud Run / Render / Fly.io — NEVER prefix with `VITE_`)
+### Server-Side Variables (Vercel Project Settings / Cloud Run — NEVER prefix with `VITE_`)
 
 ```bash
 NODE_ENV="production"
-PORT="3000"
-APP_URL="https://your-domain.example.com"
-
-# Comma-separated explicit origins if frontend is hosted on a separate domain (e.g. Vercel/Netlify)
-# Leave blank for same-origin Cloud Run/Render deployments. Never use "*".
+# Optional custom domain origin if hosting frontend & API on different domains (never use "*")
 ALLOWED_ORIGINS=""
 
 # Optional rate limit overrides (requests per minute per IP)
@@ -50,12 +46,13 @@ SOUNDCLOUD_CLIENT_SECRET=""
 ### Client-Side Public Variables (Build-time Vite / Vercel / Netlify)
 
 ```bash
-# Required for cloud accounts, playlists, favorites, and cross-device sync
+# Optional: required only if using cloud accounts, playlists, favorites, and cross-device sync
 VITE_SUPABASE_URL="https://<project-ref>.supabase.co"
 VITE_SUPABASE_PUBLISHABLE_KEY="sb_publishable_..."
 # (Or legacy VITE_SUPABASE_ANON_KEY="eyJ...")
 
-# Set ONLY when deploying the frontend separately (Vercel/Netlify) from the Express API
+# Leave UNSET for same-origin Vercel or Docker/Cloud Run full-stack deployments.
+# Set ONLY when deploying a static frontend on a separate host from the Express API.
 VITE_API_BASE_URL=""
 ```
 
@@ -63,7 +60,18 @@ VITE_API_BASE_URL=""
 
 ## 3. Exact Deployment Commands
 
-### Option A: Full-Stack Container Deployment (Google Cloud Run — Recommended)
+### Option A: Single-Project Vercel Deployment (Vite + Serverless Express `api/index.ts`)
+
+1. Ensure `vercel.json` and `api/index.ts` are committed in the repository root.
+2. In the Vercel Project Dashboard (**Settings -> Build & Development Settings**), keep Framework Preset as **Vite**, Build Command as `npm run build`, Output Directory as `dist`, and leave **Root Directory** empty.
+3. Ensure `VITE_API_BASE_URL` is **unset/empty** so browser requests target same-origin `/api/*`.
+4. Add any optional server-side keys (`YOUTUBE_DATA_API_KEY`, `JAMENDO_CLIENT_ID`, etc.) and optional public `VITE_SUPABASE_URL` / `VITE_SUPABASE_PUBLISHABLE_KEY` under **Settings -> Environment Variables**, then deploy:
+
+```bash
+npx vercel --prod
+```
+
+### Option B: Full-Stack Container Deployment (Google Cloud Run / Docker)
 
 ```bash
 # 1. Verify TypeScript, tests, and production bundle locally
@@ -72,7 +80,7 @@ npm test
 npm run build
 
 # 2. Build and deploy to Google Cloud Run (replace PROJECT_ID and REGION)
-gcloud run deploy unified-music \
+gcloud run deploy melody-x \
   --source . \
   --region us-central1 \
   --allow-unauthenticated \
@@ -81,21 +89,6 @@ gcloud run deploy unified-music \
 ```
 
 Attach private provider credentials via Google Cloud Secret Manager (`--set-secrets`) rather than plaintext flags.
-
-### Option B: Split Deployment — Vercel or Netlify Frontend + Hosted API
-
-1. Deploy the Express backend (`Dockerfile`) to Cloud Run, Render, or Fly.io with `ALLOWED_ORIGINS="https://your-frontend.vercel.app"`.
-2. Deploy the frontend:
-
-```bash
-# Vercel (uses vercel.json)
-npx vercel --prod
-
-# OR Netlify (uses netlify.toml)
-npx netlify deploy --prod --dir=dist
-```
-
-Set `VITE_API_BASE_URL="https://your-api-host.run.app"`, `VITE_SUPABASE_URL`, and `VITE_SUPABASE_PUBLISHABLE_KEY` in the Vercel/Netlify project dashboard before building.
 
 ---
 

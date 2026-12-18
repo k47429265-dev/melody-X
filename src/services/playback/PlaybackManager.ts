@@ -37,6 +37,7 @@ export interface PlaybackManagerOptions {
   readonly initialVolume?: number;
   readonly initialContextLabel?: string;
   readonly onTrackPlayed?: (track: PlayableTrack) => void;
+  readonly resolveFullTrack?: (track: PlayableTrack) => Promise<PlayableTrack>;
 }
 
 /**
@@ -49,6 +50,7 @@ export class PlaybackManager {
   private readonly queue: PlaybackQueue;
   private readonly bus = new PlaybackEventBus<PlaybackSnapshot>();
   private readonly onTrackPlayed?: (track: PlayableTrack) => void;
+  private readonly resolveFullTrack?: (track: PlayableTrack) => Promise<PlayableTrack>;
 
   private activeAdapter: PlaybackAdapter | null = null;
   private activeAdapterUnsub: (() => void) | null = null;
@@ -76,6 +78,7 @@ export class PlaybackManager {
     this.queue = new PlaybackQueue(options.initialQueue ?? [], options.initialIndex ?? 0);
     this.volume = Math.min(Math.max(options.initialVolume ?? 0.78, 0), 1);
     this.onTrackPlayed = options.onTrackPlayed;
+    this.resolveFullTrack = options.resolveFullTrack;
 
     if (options.initialQueue && options.initialQueue.length > 0) {
       this.queue.setQueue(options.initialQueue, options.initialIndex ?? 0, {
@@ -486,12 +489,17 @@ export class PlaybackManager {
         current.playbackMethod === 'placeholder' ? 'mock-demo' : current.playbackMethod,
       availability:
         current.availabilityStatus === 'placeholder' ? 'mock' : current.availabilityStatus,
+      ...(current.isPreviewOnly ? { isPreviewStream: true } : {}),
     };
 
     const nextAlternates = [
       ...(current.alternateSources ?? []).filter((item) => item.id !== alternate.id),
       ...(currentAsAlternate.id !== alternate.id ? [currentAsAlternate] : []),
     ];
+
+    const altIsPreview =
+      alternate.isPreviewStream === true ||
+      (alternate.providerId === 'itunes' && alternate.playbackType === 'direct-audio');
 
     return {
       ...current,
@@ -503,6 +511,7 @@ export class PlaybackManager {
       sourceUrl: alternate.sourceUrl,
       streamUrl: alternate.streamUrl ?? null,
       embedUrl: alternate.embedUrl ?? null,
+      isPreviewOnly: altIsPreview,
       availabilityStatus:
         alternate.availability === 'mock'
           ? 'placeholder'
@@ -576,7 +585,7 @@ export class PlaybackManager {
     startPositionSec = 0,
     isFallbackAttempt = false,
   ): Promise<void> {
-    const track = this.queue.getCurrentTrack();
+    let track = this.queue.getCurrentTrack();
     if (!track) return;
 
     if (!isFallbackAttempt) {
@@ -589,6 +598,36 @@ export class PlaybackManager {
     const mySession = ++this.sessionToken;
     await this.stopAndCleanupActiveAdapter();
     if (mySession !== this.sessionToken) return;
+
+    const needsPreviewUpgrade =
+      !isFallbackAttempt &&
+      Boolean(this.resolveFullTrack) &&
+      (track.isPreviewOnly === true ||
+        (track.providerId === 'itunes' && track.playbackMethod === 'direct-audio'));
+
+    if (needsPreviewUpgrade && this.resolveFullTrack) {
+      this.error = null;
+      this.activeEmbed = null;
+      this.status = 'loading';
+      this.positionSec = Math.max(0, startPositionSec);
+      this.durationSec = track.durationSec || 0;
+      this.emitSnapshot();
+
+      try {
+        const resolved = await this.resolveFullTrack(track);
+        if (mySession !== this.sessionToken) return;
+        if (
+          resolved &&
+          (resolved.id !== track.id || resolved.playbackMethod !== track.playbackMethod)
+        ) {
+          this.queue.replaceCurrentTrack(resolved);
+          track = resolved;
+          this.attemptedSourceIds.add(track.id);
+        }
+      } catch {
+        if (mySession !== this.sessionToken) return;
+      }
+    }
 
     this.error = null;
     this.activeEmbed = null;

@@ -8,12 +8,39 @@ export const MAX_ENTITY_ID_LENGTH = 160;
 const UNSAFE_ENTITY_ID_PATTERN = /[\u0000-\u001F\u007F\\]|(^|\/)\.\.(\/|$)/;
 
 /**
+ * Normalizes a host or URL string (such as Vercel's VERCEL_URL which omits protocol)
+ * into an HTTPS/HTTP origin string when valid.
+ */
+export function normalizeOriginCandidate(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '*') return null;
+
+  const candidate =
+    trimmed.startsWith('http://') || trimmed.startsWith('https://')
+      ? trimmed
+      : `https://${trimmed}`;
+
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.origin;
+    }
+  } catch {
+    // Ignore malformed origin/host strings
+  }
+  return null;
+}
+
+/**
  * Parses a comma-separated ALLOWED_ORIGINS env var into normalized origin strings.
+ * Also accepts explicit APP_URL and optional Vercel host env vars (e.g. VERCEL_URL).
  * Ignores wildcard '*' entries to prevent accidental open CORS on API endpoints.
  */
 export function parseAllowedOrigins(
   rawOrigins: string | undefined,
   appUrl?: string,
+  extraHosts?: readonly (string | undefined)[],
 ): ReadonlySet<string> {
   const allowed = new Set<string>();
 
@@ -35,7 +62,19 @@ export function parseAllowedOrigins(
     }
   }
 
+  for (const host of extraHosts ?? []) {
+    const normalized = normalizeOriginCandidate(host);
+    if (normalized) {
+      allowed.add(normalized);
+    }
+  }
+
   return allowed;
+}
+
+function normalizeHostForComparison(host: string): string {
+  const first = host.split(',')[0]?.trim().toLowerCase() ?? '';
+  return first.replace(/:(?:80|443)$/, '');
 }
 
 /**
@@ -63,8 +102,12 @@ export function isOriginAllowed(params: {
     return false;
   }
 
-  if (hostHeader && parsedOrigin.host.toLowerCase() === hostHeader.trim().toLowerCase()) {
-    return true;
+  if (hostHeader) {
+    const normalizedOriginHost = normalizeHostForComparison(parsedOrigin.host);
+    const normalizedRequestHost = normalizeHostForComparison(hostHeader);
+    if (normalizedOriginHost && normalizedOriginHost === normalizedRequestHost) {
+      return true;
+    }
   }
 
   return allowedOrigins.has(parsedOrigin.origin);

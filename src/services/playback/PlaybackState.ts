@@ -47,6 +47,7 @@ export interface PlayableTrack extends Track {
   readonly musicProviderId?: MusicProviderId;
   readonly streamUrl?: string | null;
   readonly embedUrl?: string | null;
+  readonly isPreviewOnly?: boolean;
   readonly alternateSources?: readonly TrackAlternateSource[];
 }
 

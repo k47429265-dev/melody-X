@@ -64,7 +64,11 @@ export function useLatestCharts() {
       sharedInFlight = null;
       if (err instanceof Error && err.name === 'AbortError') return;
       if (!sharedLatestData) {
-        setError('Unable to load latest charts right now.');
+        const message =
+          err instanceof Error && err.message.trim()
+            ? err.message
+            : 'Unable to load latest charts right now.';
+        setError(message);
       }
     } finally {
       if (!signal?.aborted) {
