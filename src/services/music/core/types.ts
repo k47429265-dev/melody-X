@@ -1,4 +1,4 @@
-import type { TrackRightsMetadata } from './RightsMetadata';
+import type { TrackRightsMetadata } from './RightsMetadata.ts';
 
 /**
  * Phase 3 & Phase 6 Unified Music Discovery Engine — Normalized Core Models.

@@ -3,7 +3,7 @@ import type {
   MusicProviderId,
   ProviderAvailabilityHealth,
   ProviderHealthSnapshot,
-} from './types';
+} from './types.ts';
 
 interface MutableHealthRecord {
   lastSuccessAt: string | null;

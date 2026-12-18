@@ -1,5 +1,5 @@
-import { computeCanonicalTrackId, extractNormalizedIsrc } from './CanonicalTrackIdentity';
-import type { TrackRightsMetadata } from './RightsMetadata';
+import { computeCanonicalTrackId, extractNormalizedIsrc } from './CanonicalTrackIdentity.ts';
+import type { TrackRightsMetadata } from './RightsMetadata.ts';
 import type {
   MusicAvailability,
   MusicEntityType,
@@ -8,7 +8,7 @@ import type {
   UnifiedAlbum,
   UnifiedArtist,
   UnifiedTrack,
-} from './types';
+} from './types.ts';
 
 /**
  * Produces a stable, collision-free provider-prefixed identifier.

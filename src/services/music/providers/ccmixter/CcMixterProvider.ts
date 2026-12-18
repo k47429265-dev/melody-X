@@ -1,20 +1,20 @@
-import { classifyHttpStatus, MusicEngineError } from '../../core/errors';
+import { classifyHttpStatus, MusicEngineError } from '../../core/errors.ts';
 import {
   cleanText,
   normalizeTrack,
   parseFlexibleDuration,
   sanitizeExternalUrl,
-} from '../../core/MusicNormalizer';
+} from '../../core/MusicNormalizer.ts';
 import {
   type MusicProvider,
   unsupportedListResult,
   unsupportedSingleResult,
-} from '../../core/MusicProvider';
+} from '../../core/MusicProvider.ts';
 import {
   buildUnknownRights,
   parseCreativeCommonsOrPdRights,
   stripHtmlToPlainText,
-} from '../../core/RightsMetadata';
+} from '../../core/RightsMetadata.ts';
 import type {
   MusicProviderCapabilities,
   MusicProviderInfo,
@@ -24,9 +24,9 @@ import type {
   UnifiedAlbum,
   UnifiedArtist,
   UnifiedTrack,
-} from '../../core/types';
-import { validateAuthorizedDirectAudioUrl } from '../../../playback/MediaUrlValidator';
-import type { CcMixterFileRaw, CcMixterUploadRaw } from './ccmixter.types';
+} from '../../core/types.ts';
+import { validateAuthorizedDirectAudioUrl } from '../../../playback/MediaUrlValidator.ts';
+import type { CcMixterFileRaw, CcMixterUploadRaw } from './ccmixter.types.ts';
 
 const CCMIXTER_API_URL = 'https://ccmixter.org/api/query';
 

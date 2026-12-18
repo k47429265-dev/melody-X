@@ -1,11 +1,11 @@
-import type { TrackRightsMetadata } from './RightsMetadata';
+import type { TrackRightsMetadata } from './RightsMetadata.ts';
 import type {
   MusicAvailability,
   MusicPlaybackType,
   MusicProviderId,
   TrackAlternateSource,
   UnifiedTrack,
-} from './types';
+} from './types.ts';
 
 /**
  * Phase 8.1 — Canonical Track Identity & Recording Matching Engine.

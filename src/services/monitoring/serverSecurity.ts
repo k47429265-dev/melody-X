@@ -1,5 +1,5 @@
-import { MusicEngineError } from '../music/core/errors';
-import type { MusicProviderId } from '../music/core/types';
+import { MusicEngineError } from '../music/core/errors.ts';
+import type { MusicProviderId } from '../music/core/types.ts';
 
 export const MAX_QUERY_LENGTH = 120;
 export const MAX_ENTITY_ID_LENGTH = 160;

@@ -7,14 +7,14 @@ import {
   MOCK_ALBUMS,
   MOCK_ARTISTS,
   MOCK_TRACKS,
-} from '../../../../core/data/mockCatalog';
-import type { Album, Artist, Track } from '../../../../core/types/music';
+} from '../../../../core/data/mockCatalog.ts';
+import type { Album, Artist, Track } from '../../../../core/types/music.ts';
 import {
   normalizeAlbum,
   normalizeArtist,
   normalizeTrack,
-} from '../../core/MusicNormalizer';
-import type { MusicProvider } from '../../core/MusicProvider';
+} from '../../core/MusicNormalizer.ts';
+import type { MusicProvider } from '../../core/MusicProvider.ts';
 import type {
   MusicProviderCapabilities,
   MusicProviderInfo,
@@ -24,7 +24,7 @@ import type {
   UnifiedAlbum,
   UnifiedArtist,
   UnifiedTrack,
-} from '../../core/types';
+} from '../../core/types.ts';
 
 export interface MockProviderOptions {
   enabled?: boolean;

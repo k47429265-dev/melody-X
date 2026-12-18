@@ -1,20 +1,20 @@
-import { MusicEngine } from './core/MusicEngine';
-import { MusicRegistry } from './core/MusicRegistry';
+import { MusicEngine } from './core/MusicEngine.ts';
+import { MusicRegistry } from './core/MusicRegistry.ts';
 import {
   loadServerProviderSettings,
   type ProviderRuntimeSettings,
-} from './core/ProviderConfig';
-import { AudiusProvider } from './providers/audius/AudiusProvider';
-import { CcMixterProvider } from './providers/ccmixter/CcMixterProvider';
-import { InternetArchiveProvider } from './providers/internet-archive/InternetArchiveProvider';
-import { ITunesProvider } from './providers/itunes/ITunesProvider';
-import { JamendoProvider } from './providers/jamendo/JamendoProvider';
-import { MockProvider } from './providers/mock/MockProvider';
-import { OpenverseProvider } from './providers/openverse/OpenverseProvider';
-import { RadioBrowserProvider } from './providers/radiobrowser/RadioBrowserProvider';
-import { SoundCloudProvider } from './providers/soundcloud/SoundCloudProvider';
-import { WikimediaProvider } from './providers/wikimedia/WikimediaProvider';
-import { YouTubeProvider } from './providers/youtube/YouTubeProvider';
+} from './core/ProviderConfig.ts';
+import { AudiusProvider } from './providers/audius/AudiusProvider.ts';
+import { CcMixterProvider } from './providers/ccmixter/CcMixterProvider.ts';
+import { InternetArchiveProvider } from './providers/internet-archive/InternetArchiveProvider.ts';
+import { ITunesProvider } from './providers/itunes/ITunesProvider.ts';
+import { JamendoProvider } from './providers/jamendo/JamendoProvider.ts';
+import { MockProvider } from './providers/mock/MockProvider.ts';
+import { OpenverseProvider } from './providers/openverse/OpenverseProvider.ts';
+import { RadioBrowserProvider } from './providers/radiobrowser/RadioBrowserProvider.ts';
+import { SoundCloudProvider } from './providers/soundcloud/SoundCloudProvider.ts';
+import { WikimediaProvider } from './providers/wikimedia/WikimediaProvider.ts';
+import { YouTubeProvider } from './providers/youtube/YouTubeProvider.ts';
 
 export interface CreateMusicEngineOptions {
   settings?: ProviderRuntimeSettings;

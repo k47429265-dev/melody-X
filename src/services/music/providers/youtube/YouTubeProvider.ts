@@ -1,15 +1,15 @@
-import { classifyHttpStatus, MusicEngineError } from '../../core/errors';
+import { classifyHttpStatus, MusicEngineError } from '../../core/errors.ts';
 import {
   normalizeArtist,
   normalizeTrack,
   parseIsoDuration,
-} from '../../core/MusicNormalizer';
+} from '../../core/MusicNormalizer.ts';
 import {
   type MusicProvider,
   unsupportedListResult,
   unsupportedSingleResult,
-} from '../../core/MusicProvider';
-import { buildProviderRestrictedRights } from '../../core/RightsMetadata';
+} from '../../core/MusicProvider.ts';
+import { buildProviderRestrictedRights } from '../../core/RightsMetadata.ts';
 import type {
   MusicProviderCapabilities,
   MusicProviderInfo,
@@ -19,7 +19,7 @@ import type {
   UnifiedAlbum,
   UnifiedArtist,
   UnifiedTrack,
-} from '../../core/types';
+} from '../../core/types.ts';
 import type {
   YouTubeChannelItem,
   YouTubeChannelsResponse,
@@ -27,12 +27,12 @@ import type {
   YouTubeSearchResponse,
   YouTubeVideoItem,
   YouTubeVideosResponse,
-} from './youtube.types';
+} from './youtube.types.ts';
 import {
   mapPublicVideoToUnifiedTrack,
   searchYouTubePublicVideos,
-} from './YouTubePublicDiscovery';
-import { extractValidYouTubeVideoId } from '../../../playback/MediaUrlValidator';
+} from './YouTubePublicDiscovery.ts';
+import { extractValidYouTubeVideoId } from '../../../playback/MediaUrlValidator.ts';
 
 const YOUTUBE_API_BASE = 'https://www.googleapis.com/youtube/v3';
 

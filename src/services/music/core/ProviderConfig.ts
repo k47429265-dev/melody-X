@@ -1,4 +1,4 @@
-import type { MusicProviderId, UnavailableProviderRecord } from './types';
+import type { MusicProviderId, UnavailableProviderRecord } from './types.ts';
 
 export interface ProviderCredentialsConfig {
   readonly jamendoClientId?: string;

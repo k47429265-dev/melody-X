@@ -1,13 +1,13 @@
-import { MusicEngineError, toSafeMusicError } from './errors';
+import { MusicEngineError, toSafeMusicError } from './errors.ts';
 import {
   deduplicateAlbums,
   deduplicateArtists,
   deduplicateTracks,
-} from './MusicDeduplicator';
-import type { MusicProvider } from './MusicProvider';
-import type { MusicRegistry } from './MusicRegistry';
-import { ProviderHealthMonitor } from './ProviderHealthMonitor';
-import { SearchCache } from './SearchCache';
+} from './MusicDeduplicator.ts';
+import type { MusicProvider } from './MusicProvider.ts';
+import type { MusicRegistry } from './MusicRegistry.ts';
+import { ProviderHealthMonitor } from './ProviderHealthMonitor.ts';
+import { SearchCache } from './SearchCache.ts';
 import type {
   MusicEntityType,
   MusicProviderId,
@@ -22,7 +22,7 @@ import type {
   UnifiedSearchResponse,
   UnifiedSearchSort,
   UnifiedTrack,
-} from './types';
+} from './types.ts';
 
 const DEFAULT_TYPES: readonly MusicEntityType[] = ['track', 'album', 'artist'];
 const DEFAULT_LIMIT = 12;

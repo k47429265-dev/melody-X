@@ -1,4 +1,4 @@
-import type { UnifiedSearchResponse } from './types';
+import type { UnifiedSearchResponse } from './types.ts';
 
 interface CacheEntry {
   readonly expiresAtMs: number;

@@ -1,20 +1,20 @@
-import { classifyHttpStatus, MusicEngineError } from '../../core/errors';
+import { classifyHttpStatus, MusicEngineError } from '../../core/errors.ts';
 import {
   cleanText,
   normalizeAlbum,
   normalizeTrack,
   parseFlexibleDuration,
-} from '../../core/MusicNormalizer';
+} from '../../core/MusicNormalizer.ts';
 import {
   type MusicProvider,
   unsupportedListResult,
   unsupportedSingleResult,
-} from '../../core/MusicProvider';
+} from '../../core/MusicProvider.ts';
 import {
   buildUnknownRights,
   parseCreativeCommonsOrPdRights,
   type TrackRightsMetadata,
-} from '../../core/RightsMetadata';
+} from '../../core/RightsMetadata.ts';
 import type {
   MusicProviderCapabilities,
   MusicProviderInfo,
@@ -24,13 +24,13 @@ import type {
   UnifiedAlbum,
   UnifiedArtist,
   UnifiedTrack,
-} from '../../core/types';
+} from '../../core/types.ts';
 import type {
   ArchiveFileEntry,
   ArchiveItemMetadataResponse,
   ArchiveSearchDoc,
   ArchiveSearchResponse,
-} from './archive.types';
+} from './archive.types.ts';
 
 const ARCHIVE_SEARCH_ENDPOINT = 'https://archive.org/advancedsearch.php';
 const ARCHIVE_METADATA_BASE = 'https://archive.org/metadata';

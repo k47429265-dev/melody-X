@@ -1,4 +1,4 @@
-import type { Album, Artist, MusicCategory, Playlist, Track } from '../types/music';
+import type { Album, Artist, MusicCategory, Playlist, Track } from '../types/music.ts';
 
 const ART = {
   monolith: '/src/assets/images/cover_monolith_echoes_1797276401415.jpg',

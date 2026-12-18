@@ -1,11 +1,11 @@
-import { classifyHttpStatus, MusicEngineError } from '../../core/errors';
-import { cleanText, normalizeTrack, sanitizeExternalUrl } from '../../core/MusicNormalizer';
+import { classifyHttpStatus, MusicEngineError } from '../../core/errors.ts';
+import { cleanText, normalizeTrack, sanitizeExternalUrl } from '../../core/MusicNormalizer.ts';
 import {
   type MusicProvider,
   unsupportedListResult,
   unsupportedSingleResult,
-} from '../../core/MusicProvider';
-import { buildProviderRestrictedRights } from '../../core/RightsMetadata';
+} from '../../core/MusicProvider.ts';
+import { buildProviderRestrictedRights } from '../../core/RightsMetadata.ts';
 import type {
   MusicProviderCapabilities,
   MusicProviderInfo,
@@ -15,9 +15,9 @@ import type {
   UnifiedAlbum,
   UnifiedArtist,
   UnifiedTrack,
-} from '../../core/types';
-import { validateSafePublicHttpsAudioUrl } from '../../../playback/MediaUrlValidator';
-import type { RadioBrowserStationRaw } from './radiobrowser.types';
+} from '../../core/types.ts';
+import { validateSafePublicHttpsAudioUrl } from '../../../playback/MediaUrlValidator.ts';
+import type { RadioBrowserStationRaw } from './radiobrowser.types.ts';
 
 const RADIO_BROWSER_API_BASE = 'https://de1.api.radio-browser.info/json';
 

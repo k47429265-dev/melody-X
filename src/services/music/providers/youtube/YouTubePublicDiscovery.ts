@@ -1,20 +1,20 @@
 import {
   buildOfficialYouTubeEmbedUrl,
   extractValidYouTubeVideoId,
-} from '../../../playback/MediaUrlValidator';
+} from '../../../playback/MediaUrlValidator.ts';
 import {
   cleanDisplayTitle,
   extractRecordingVariantSignature,
   normalizeArtistForIdentity,
   normalizeTitleForIdentity,
-} from '../../core/CanonicalTrackIdentity';
+} from '../../core/CanonicalTrackIdentity.ts';
 import {
   cleanText,
   normalizeTrack,
   parseFlexibleDuration,
-} from '../../core/MusicNormalizer';
-import { buildProviderRestrictedRights } from '../../core/RightsMetadata';
-import type { UnifiedTrack } from '../../core/types';
+} from '../../core/MusicNormalizer.ts';
+import { buildProviderRestrictedRights } from '../../core/RightsMetadata.ts';
+import type { UnifiedTrack } from '../../core/types.ts';
 
 export interface YouTubePublicVideoCandidate {
   readonly videoId: string;

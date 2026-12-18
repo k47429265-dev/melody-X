@@ -1,4 +1,4 @@
-import type { MusicErrorCode, MusicProviderId } from './types';
+import type { MusicErrorCode, MusicProviderId } from './types.ts';
 
 export class MusicEngineError extends Error {
   public readonly code: MusicErrorCode;

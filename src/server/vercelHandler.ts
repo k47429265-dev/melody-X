@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type express from 'express';
-import { createApiApp } from '../src/server/createApp';
+import { createApiApp } from './createApp.ts';
 
 let cachedApp: express.Express | null = null;
 
@@ -13,7 +13,7 @@ function getServerlessApp(): express.Express {
 
 /**
  * Ensures rewritten Vercel API requests always pass the intended `/api/*` path + query
- * into Express even if a rewrite forwards `/api/index` or `/api/index.ts`.
+ * into Express even if a rewrite forwards `/api/index` or `/api/index.mjs`.
  */
 export function normalizeVercelRequestUrl(req: IncomingMessage): string {
   const currentUrl = req.url || '/';
@@ -42,7 +42,11 @@ export function normalizeVercelRequestUrl(req: IncomingMessage): string {
     return headerOriginal;
   }
 
-  if (currentUrl === '/api' || currentUrl.startsWith('/api?') || currentUrl.startsWith('/api/index')) {
+  if (
+    currentUrl === '/api' ||
+    currentUrl.startsWith('/api?') ||
+    currentUrl.startsWith('/api/index')
+  ) {
     const qIdx = currentUrl.indexOf('?');
     if (qIdx !== -1) {
       const params = new URLSearchParams(currentUrl.slice(qIdx + 1));
@@ -65,8 +69,9 @@ export function normalizeVercelRequestUrl(req: IncomingMessage): string {
 }
 
 /**
- * Vercel Serverless Function entry point for `/api/*`.
- * Delegates directly to the shared Express API app without starting a TCP listener.
+ * Vercel Serverless Function handler for `/api/*`.
+ * Bundled by `npm run build` into `api/index.mjs` with all `src/` dependencies
+ * inlined so Node ESM on Vercel never fails resolving TypeScript modules.
  */
 export default function handler(
   req: IncomingMessage,

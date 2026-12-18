@@ -5,19 +5,19 @@ import {
   normalizeArtistForIdentity,
   normalizeTitleForIdentity,
   unifiedTrackToAlternateSource,
-} from '../core/CanonicalTrackIdentity';
-import { deduplicateTracks } from '../core/MusicDeduplicator';
-import { cleanText, normalizeAlbum, normalizeArtist, normalizeTrack, sanitizeExternalUrl } from '../core/MusicNormalizer';
-import { buildProviderRestrictedRights, stripHtmlToPlainText } from '../core/RightsMetadata';
-import type { UnifiedAlbum, UnifiedArtist, UnifiedTrack } from '../core/types';
-import { upgradeITunesArtwork } from '../providers/itunes/ITunesProvider';
-import type { ITunesResultItemRaw, ITunesSearchResponse } from '../providers/itunes/itunes.types';
-import { findBestYouTubeEmbedForTrack } from '../providers/youtube/YouTubePublicDiscovery';
+} from '../core/CanonicalTrackIdentity.ts';
+import { deduplicateTracks } from '../core/MusicDeduplicator.ts';
+import { cleanText, normalizeAlbum, normalizeArtist, normalizeTrack, sanitizeExternalUrl } from '../core/MusicNormalizer.ts';
+import { buildProviderRestrictedRights, stripHtmlToPlainText } from '../core/RightsMetadata.ts';
+import type { UnifiedAlbum, UnifiedArtist, UnifiedTrack } from '../core/types.ts';
+import { upgradeITunesArtwork } from '../providers/itunes/ITunesProvider.ts';
+import type { ITunesResultItemRaw, ITunesSearchResponse } from '../providers/itunes/itunes.types.ts';
+import { findBestYouTubeEmbedForTrack } from '../providers/youtube/YouTubePublicDiscovery.ts';
 import {
   buildOfficialYouTubeEmbedUrl,
   extractValidYouTubeVideoId,
   validateAuthorizedDirectAudioUrl,
-} from '../../playback/MediaUrlValidator';
+} from '../../playback/MediaUrlValidator.ts';
 
 export interface ReferenceSourceStatus {
   readonly id: 'spotify' | 'youtube-music' | 'apple-music';

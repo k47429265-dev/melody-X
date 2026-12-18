@@ -2,28 +2,28 @@ import express from 'express';
 import {
   fetchAuthorizedLyricsFromLrclib,
   type LyricsLookupResult,
-} from '../services/lyrics/LyricsService';
-import { serverLogger } from '../services/monitoring/logger';
-import { InMemoryRateLimiter } from '../services/monitoring/rateLimiter';
+} from '../services/lyrics/LyricsService.ts';
+import { serverLogger } from '../services/monitoring/logger.ts';
+import { InMemoryRateLimiter } from '../services/monitoring/rateLimiter.ts';
 import {
   isOriginAllowed,
   MAX_QUERY_LENGTH,
   parseAllowedOrigins,
   validateSafeEntityParams,
-} from '../services/monitoring/serverSecurity';
-import { LatestSongsReferenceService } from '../services/music/charts/LatestSongsReferenceService';
-import { MusicEngineError } from '../services/music/core/errors';
-import type { MusicEngine } from '../services/music/core/MusicEngine';
-import { UNAVAILABLE_RESEARCHED_PROVIDERS } from '../services/music/core/ProviderConfig';
+} from '../services/monitoring/serverSecurity.ts';
+import { LatestSongsReferenceService } from '../services/music/charts/LatestSongsReferenceService.ts';
+import { MusicEngineError } from '../services/music/core/errors.ts';
+import type { MusicEngine } from '../services/music/core/MusicEngine.ts';
+import { UNAVAILABLE_RESEARCHED_PROVIDERS } from '../services/music/core/ProviderConfig.ts';
 import type {
   MusicEntityType,
   MusicProviderId,
   UnifiedSearchSort,
   UnifiedTrack,
-} from '../services/music/core/types';
-import { createMusicEngine } from '../services/music/createMusicEngine';
-import { findBestYouTubeEmbedForTrack } from '../services/music/providers/youtube/YouTubePublicDiscovery';
-import { validateAuthorizedDirectAudioUrl } from '../services/playback/MediaUrlValidator';
+} from '../services/music/core/types.ts';
+import { createMusicEngine } from '../services/music/createMusicEngine.ts';
+import { findBestYouTubeEmbedForTrack } from '../services/music/providers/youtube/YouTubePublicDiscovery.ts';
+import { validateAuthorizedDirectAudioUrl } from '../services/playback/MediaUrlValidator.ts';
 
 export const APP_VERSION = '1.0.0';
 
@@ -210,7 +210,7 @@ function createRateLimitMiddleware(
 /**
  * Builds the Express application with all `/api/*` security middleware,
  * music discovery endpoints, charts, lyrics, and health checks.
- * Shared identically by standalone Node/Docker (`server.ts`) and Vercel Serverless (`api/index.ts`).
+ * Shared identically by standalone Node/Docker (`server.ts`) and Vercel Serverless (`src/server/vercelHandler.ts` -> `api/index.mjs`).
  */
 export function createApiApp(options: CreateApiAppOptions = {}): express.Express {
   const app = express();

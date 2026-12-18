@@ -1,5 +1,5 @@
-import type { MusicProvider } from './MusicProvider';
-import type { MusicProviderId, MusicProviderInfo } from './types';
+import type { MusicProvider } from './MusicProvider.ts';
+import type { MusicProviderId, MusicProviderInfo } from './types.ts';
 
 /**
  * Central registry managing modular music provider adapters.

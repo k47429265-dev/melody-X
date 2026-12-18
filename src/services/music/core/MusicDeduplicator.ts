@@ -5,12 +5,12 @@ import {
   mergeMatchingUnifiedTracks,
   normalizeAlbumForIdentity,
   normalizeArtistForIdentity,
-} from './CanonicalTrackIdentity';
+} from './CanonicalTrackIdentity.ts';
 import type {
   UnifiedAlbum,
   UnifiedArtist,
   UnifiedTrack,
-} from './types';
+} from './types.ts';
 
 export interface DeduplicationResult<T> {
   readonly items: readonly T[];

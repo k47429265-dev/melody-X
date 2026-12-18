@@ -1,17 +1,17 @@
-import { classifyHttpStatus, MusicEngineError } from '../../core/errors';
+import { classifyHttpStatus, MusicEngineError } from '../../core/errors.ts';
 import {
   normalizeArtist,
   normalizeTrack,
-} from '../../core/MusicNormalizer';
+} from '../../core/MusicNormalizer.ts';
 import {
   type MusicProvider,
   unsupportedListResult,
   unsupportedSingleResult,
-} from '../../core/MusicProvider';
+} from '../../core/MusicProvider.ts';
 import {
   buildProviderRestrictedRights,
   parseCreativeCommonsOrPdRights,
-} from '../../core/RightsMetadata';
+} from '../../core/RightsMetadata.ts';
 import type {
   MusicAvailability,
   MusicProviderCapabilities,
@@ -22,13 +22,13 @@ import type {
   UnifiedAlbum,
   UnifiedArtist,
   UnifiedTrack,
-} from '../../core/types';
+} from '../../core/types.ts';
 import type {
   SoundCloudCollectionResponse,
   SoundCloudTokenResponse,
   SoundCloudTrackRaw,
   SoundCloudUserRaw,
-} from './soundcloud.types';
+} from './soundcloud.types.ts';
 
 const SOUNDCLOUD_TOKEN_URL = 'https://secure.soundcloud.com/oauth/token';
 const SOUNDCLOUD_API_BASE = 'https://api.soundcloud.com';

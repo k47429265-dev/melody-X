@@ -1,17 +1,17 @@
-import { classifyHttpStatus, MusicEngineError } from '../../core/errors';
+import { classifyHttpStatus, MusicEngineError } from '../../core/errors.ts';
 import {
   cleanText,
   normalizeAlbum,
   normalizeArtist,
   normalizeTrack,
   parseFlexibleDuration,
-} from '../../core/MusicNormalizer';
-import type { MusicProvider } from '../../core/MusicProvider';
+} from '../../core/MusicNormalizer.ts';
+import type { MusicProvider } from '../../core/MusicProvider.ts';
 import {
   buildProviderRestrictedRights,
   parseCreativeCommonsOrPdRights,
   type TrackRightsMetadata,
-} from '../../core/RightsMetadata';
+} from '../../core/RightsMetadata.ts';
 import type {
   MusicAvailability,
   MusicPlaybackType,
@@ -23,14 +23,14 @@ import type {
   UnifiedAlbum,
   UnifiedArtist,
   UnifiedTrack,
-} from '../../core/types';
+} from '../../core/types.ts';
 import type {
   AudiusArtwork,
   AudiusDataResponse,
   AudiusPlaylistRaw,
   AudiusTrackRaw,
   AudiusUserRaw,
-} from './audius.types';
+} from './audius.types.ts';
 
 const AUDIUS_API_BASE = 'https://api.audius.co/v1';
 const AUDIUS_WEB_BASE = 'https://audius.co';

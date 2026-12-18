@@ -2,8 +2,8 @@ import 'dotenv/config';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import { serverLogger } from './src/services/monitoring/logger';
-import { APP_VERSION, createApiApp } from './src/server/createApp';
+import { serverLogger } from './src/services/monitoring/logger.ts';
+import { APP_VERSION, createApiApp } from './src/server/createApp.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

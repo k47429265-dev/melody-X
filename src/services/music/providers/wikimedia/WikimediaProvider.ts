@@ -1,20 +1,20 @@
-import { classifyHttpStatus, MusicEngineError } from '../../core/errors';
+import { classifyHttpStatus, MusicEngineError } from '../../core/errors.ts';
 import {
   cleanText,
   normalizeTrack,
   parseFlexibleDuration,
-} from '../../core/MusicNormalizer';
+} from '../../core/MusicNormalizer.ts';
 import {
   type MusicProvider,
   unsupportedListResult,
   unsupportedSingleResult,
-} from '../../core/MusicProvider';
+} from '../../core/MusicProvider.ts';
 import {
   buildUnknownRights,
   parseCreativeCommonsOrPdRights,
   stripHtmlToPlainText,
   type TrackRightsMetadata,
-} from '../../core/RightsMetadata';
+} from '../../core/RightsMetadata.ts';
 import type {
   MusicProviderCapabilities,
   MusicProviderInfo,
@@ -24,12 +24,12 @@ import type {
   UnifiedAlbum,
   UnifiedArtist,
   UnifiedTrack,
-} from '../../core/types';
+} from '../../core/types.ts';
 import type {
   WikimediaImageInfoRaw,
   WikimediaPageRaw,
   WikimediaQueryResponse,
-} from './wikimedia.types';
+} from './wikimedia.types.ts';
 
 const WIKIMEDIA_API_ENDPOINT = 'https://commons.wikimedia.org/w/api.php';
 const WIKIMEDIA_USER_AGENT =

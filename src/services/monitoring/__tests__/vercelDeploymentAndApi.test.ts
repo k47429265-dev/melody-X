@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import vercelHandler, { normalizeVercelRequestUrl } from '../../../../api/index';
+import vercelHandler, { normalizeVercelRequestUrl } from '../../../server/vercelHandler';
 import { createApiApp } from '../../../server/createApp';
 import {
   buildApiUrl,
@@ -127,12 +128,21 @@ function makeDemoTrack(
 }
 
 describe('Vercel Production Search & Serverless API Deployment', () => {
-  it('verifies vercel.json routing, SPA fallback exclusions, and api/index.ts serverless function', () => {
+  it('verifies vercel.json routing, SPA fallback exclusions, and bundled api/index.mjs serverless function', () => {
     const vercelPath = path.resolve(process.cwd(), 'vercel.json');
-    const apiEntryPath = path.resolve(process.cwd(), 'api/index.ts');
+    const apiEntryPath = path.resolve(process.cwd(), 'api/index.mjs');
+    const vercelHandlerSourcePath = path.resolve(process.cwd(), 'src/server/vercelHandler.ts');
 
     assert.ok(fs.existsSync(vercelPath), 'Missing vercel.json');
-    assert.ok(fs.existsSync(apiEntryPath), 'Missing api/index.ts serverless entry point');
+    assert.ok(fs.existsSync(vercelHandlerSourcePath), 'Missing src/server/vercelHandler.ts');
+    assert.ok(fs.existsSync(apiEntryPath), 'Missing bundled api/index.mjs serverless entry point');
+
+    const bundleSource = fs.readFileSync(apiEntryPath, 'utf8');
+    assert.equal(
+      /\.\.\/src\//.test(bundleSource),
+      false,
+      'Bundled api/index.mjs must not contain unbundled relative ../src/ imports',
+    );
 
     const config = JSON.parse(fs.readFileSync(vercelPath, 'utf8')) as {
       outputDirectory: string;
@@ -141,8 +151,8 @@ describe('Vercel Production Search & Serverless API Deployment', () => {
     };
 
     assert.equal(config.outputDirectory, 'dist');
-    assert.ok(config.functions?.['api/index.ts']);
-    assert.equal(config.functions?.['api/index.ts']?.maxDuration, 10);
+    assert.ok(config.functions?.['api/index.mjs']);
+    assert.equal(config.functions?.['api/index.mjs']?.maxDuration, 10);
 
     const apiRewrite = config.rewrites?.find((r) => r.source === '/api/(.*)');
     assert.ok(apiRewrite, 'Missing /api/(.*) rewrite in vercel.json');
@@ -207,6 +217,31 @@ describe('Vercel Production Search & Serverless API Deployment', () => {
         assert.equal(unknownRes.status, 404);
         const unknownBody = (await unknownRes.json()) as { error: { code: string } };
         assert.equal(unknownBody.error.code, 'NOT_FOUND');
+      },
+    );
+  });
+
+  it('executes the bundled api/index.mjs module in pure Node ESM for /api/health and /api/music/providers', async () => {
+    const bundleUrl = new URL('../../../../api/index.mjs', import.meta.url).href;
+    const mod = (await import(bundleUrl)) as {
+      default: (req: http.IncomingMessage, res: http.ServerResponse) => void;
+    };
+
+    await withTestServer(
+      (req, res) => mod.default(req, res),
+      async (baseUrl) => {
+        const healthRes = await fetch(`${baseUrl}/api/health`);
+        assert.equal(healthRes.status, 200);
+        const health = (await healthRes.json()) as { service: string; status: string };
+        assert.equal(health.status, 'ok');
+        assert.equal(health.service, 'melody-x-api');
+
+        const providersRes = await fetch(`${baseUrl}/api/music/providers`);
+        assert.equal(providersRes.status, 200);
+        const providersPayload = (await providersRes.json()) as {
+          providers: Array<{ id: string }>;
+        };
+        assert.ok(providersPayload.providers.length >= 10);
       },
     );
   });
@@ -563,6 +598,56 @@ describe('Vercel Production Search & Serverless API Deployment', () => {
       assert.ok(cooldownRemainingMs > 120_000, 'Expected >=180s anonymous cooldown floor');
     } finally {
       console.warn = originalWarn;
+    }
+  });
+
+  it('starts natively via `node server.ts` in production mode and answers /api/health on configured PORT', async () => {
+    const testPort = 3947;
+    const child = spawn(process.execPath, ['server.ts'], {
+      cwd: process.cwd(),
+      env: { ...process.env, NODE_ENV: 'production', PORT: String(testPort) },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    let stderr = '';
+    child.stderr.on('data', (chunk) => {
+      stderr += String(chunk);
+    });
+
+    try {
+      let healthy = false;
+      for (let attempt = 0; attempt < 25; attempt += 1) {
+        if (child.exitCode !== null) {
+          assert.fail(`node server.ts exited early (${child.exitCode}): ${stderr}`);
+        }
+        try {
+          const res = await fetch(`http://127.0.0.1:${testPort}/api/health`);
+          if (res.status === 200) {
+            const payload = (await res.json()) as { status: string; service: string };
+            assert.equal(payload.status, 'ok');
+            assert.equal(payload.service, 'melody-x-api');
+            healthy = true;
+            break;
+          }
+        } catch {
+          // Retry until server binds
+        }
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      assert.equal(healthy, true, `Server did not become healthy in time. stderr: ${stderr}`);
+    } finally {
+      child.kill('SIGTERM');
+      await new Promise((resolve) => {
+        if (child.exitCode !== null) {
+          resolve(undefined);
+          return;
+        }
+        child.once('exit', () => resolve(undefined));
+        setTimeout(() => {
+          child.kill('SIGKILL');
+          resolve(undefined);
+        }, 2000);
+      });
     }
   });
 });

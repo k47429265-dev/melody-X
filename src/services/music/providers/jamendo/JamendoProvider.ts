@@ -1,15 +1,15 @@
-import { classifyHttpStatus, MusicEngineError } from '../../core/errors';
+import { classifyHttpStatus, MusicEngineError } from '../../core/errors.ts';
 import {
   normalizeAlbum,
   normalizeArtist,
   normalizeTrack,
   parseFlexibleDuration,
-} from '../../core/MusicNormalizer';
-import type { MusicProvider } from '../../core/MusicProvider';
+} from '../../core/MusicNormalizer.ts';
+import type { MusicProvider } from '../../core/MusicProvider.ts';
 import {
   buildUnknownRights,
   parseCreativeCommonsOrPdRights,
-} from '../../core/RightsMetadata';
+} from '../../core/RightsMetadata.ts';
 import type {
   MusicProviderCapabilities,
   MusicProviderInfo,
@@ -19,13 +19,13 @@ import type {
   UnifiedAlbum,
   UnifiedArtist,
   UnifiedTrack,
-} from '../../core/types';
+} from '../../core/types.ts';
 import type {
   JamendoAlbumRaw,
   JamendoApiResponse,
   JamendoArtistRaw,
   JamendoTrackRaw,
-} from './jamendo.types';
+} from './jamendo.types.ts';
 
 const JAMENDO_API_BASE = 'https://api.jamendo.com/v3.0';
 

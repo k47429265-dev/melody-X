@@ -8,7 +8,7 @@ import type {
   UnifiedAlbum,
   UnifiedArtist,
   UnifiedTrack,
-} from './types';
+} from './types.ts';
 
 /**
  * Common modular adapter contract implemented by every music discovery provider.

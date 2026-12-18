@@ -1,12 +1,12 @@
-import { classifyHttpStatus, MusicEngineError } from '../../core/errors';
+import { classifyHttpStatus, MusicEngineError } from '../../core/errors.ts';
 import {
   cleanText,
   normalizeAlbum,
   normalizeArtist,
   normalizeTrack,
-} from '../../core/MusicNormalizer';
-import type { MusicProvider } from '../../core/MusicProvider';
-import { buildProviderRestrictedRights } from '../../core/RightsMetadata';
+} from '../../core/MusicNormalizer.ts';
+import type { MusicProvider } from '../../core/MusicProvider.ts';
+import { buildProviderRestrictedRights } from '../../core/RightsMetadata.ts';
 import type {
   MusicProviderCapabilities,
   MusicProviderInfo,
@@ -16,9 +16,9 @@ import type {
   UnifiedAlbum,
   UnifiedArtist,
   UnifiedTrack,
-} from '../../core/types';
-import { validateAuthorizedDirectAudioUrl } from '../../../playback/MediaUrlValidator';
-import type { ITunesResultItemRaw, ITunesSearchResponse } from './itunes.types';
+} from '../../core/types.ts';
+import { validateAuthorizedDirectAudioUrl } from '../../../playback/MediaUrlValidator.ts';
+import type { ITunesResultItemRaw, ITunesSearchResponse } from './itunes.types.ts';
 
 const ITUNES_SEARCH_URL = 'https://itunes.apple.com/search';
 const ITUNES_LOOKUP_URL = 'https://itunes.apple.com/lookup';

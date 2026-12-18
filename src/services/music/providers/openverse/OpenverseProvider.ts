@@ -1,15 +1,15 @@
-import { classifyHttpStatus, MusicEngineError } from '../../core/errors';
-import { cleanText, normalizeTrack } from '../../core/MusicNormalizer';
+import { classifyHttpStatus, MusicEngineError } from '../../core/errors.ts';
+import { cleanText, normalizeTrack } from '../../core/MusicNormalizer.ts';
 import {
   type MusicProvider,
   unsupportedListResult,
   unsupportedSingleResult,
-} from '../../core/MusicProvider';
+} from '../../core/MusicProvider.ts';
 import {
   buildUnknownRights,
   parseCreativeCommonsOrPdRights,
   type TrackRightsMetadata,
-} from '../../core/RightsMetadata';
+} from '../../core/RightsMetadata.ts';
 import type {
   MusicProviderCapabilities,
   MusicProviderInfo,
@@ -19,12 +19,12 @@ import type {
   UnifiedAlbum,
   UnifiedArtist,
   UnifiedTrack,
-} from '../../core/types';
+} from '../../core/types.ts';
 import type {
   OpenverseAudioRaw,
   OpenverseSearchResponse,
   OpenverseTokenResponse,
-} from './openverse.types';
+} from './openverse.types.ts';
 
 const OPENVERSE_API_BASE = 'https://api.openverse.org/v1';
 const OPENVERSE_TOKEN_URL = `${OPENVERSE_API_BASE}/auth_tokens/token/`;

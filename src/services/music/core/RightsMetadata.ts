@@ -1,4 +1,4 @@
-import { sanitizeExternalUrl } from './MusicNormalizer';
+import { sanitizeExternalUrl } from './MusicNormalizer.ts';
 
 export type LicenseCategory =
   | 'public-domain'
