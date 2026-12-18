@@ -4,6 +4,7 @@ import {
   UI_DESIGNS,
   useLibraryStore,
   useNavigationStore,
+  usePlayerStore,
   usePreferencesStore,
 } from './core';
 import { MobileBottomNav } from './components/layout/MobileBottomNav';
@@ -79,6 +80,8 @@ export default function App() {
   const uiDesign = usePreferencesStore((s) => s.uiDesign);
   const reducedMotion = usePreferencesStore((s) => s.reducedMotion);
   const initializeAuth = useAuthStore((s) => s.initialize);
+  const hasActiveEmbed = usePlayerStore((s) => Boolean(s.activeEmbed));
+  const isExpandedPlayerOpen = useNavigationStore((s) => s.isExpandedPlayerOpen);
 
   const [isCreatePlaylistOpen, setIsCreatePlaylistOpen] = useState(false);
   const mainScrollRef = useRef<HTMLDivElement>(null);
@@ -161,7 +164,9 @@ export default function App() {
               id="main-content"
               ref={mainScrollRef}
               tabIndex={-1}
-              className="relative flex-1 overflow-y-auto app-ambient app-grid-stage pb-[148px] md:pb-10 focus:outline-none"
+              className={`relative flex-1 overflow-y-auto app-ambient app-grid-stage ${
+                hasActiveEmbed && !isExpandedPlayerOpen ? 'pb-[396px]' : 'pb-[148px]'
+              } md:pb-10 focus:outline-none`}
             >
               {/* Cosmic liquid gradient blobs (rendered exclusively in Lucidbloom mode) */}
               <div className="lucidbloom-blobs" aria-hidden="true">

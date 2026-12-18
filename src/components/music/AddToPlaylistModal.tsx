@@ -48,7 +48,7 @@ export function AddToPlaylistModal() {
       role="dialog"
       aria-modal="true"
       aria-labelledby="add-to-playlist-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 p-4 backdrop-blur-[2px]"
     >
       <div className="w-full max-w-md rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-5 shadow-2xl">
         <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-4">

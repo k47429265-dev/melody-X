@@ -5,6 +5,7 @@ import {
   Heart,
   ListMusic,
   Loader2,
+  Maximize2,
   Pause,
   Play,
   RefreshCw,
@@ -24,6 +25,7 @@ import {
   usePlayerStore,
   usePreferencesStore,
 } from '../../core';
+import { validateSafeExternalPlaybackUrl } from '../../services/playback/MediaUrlValidator';
 import { Artwork } from '../ui/Artwork';
 
 export function MiniPlayer() {
@@ -38,6 +40,7 @@ export function MiniPlayer() {
   const repeatMode = usePlayerStore((s) => s.repeatMode);
   const isShuffled = usePlayerStore((s) => s.isShuffled);
   const capabilities = usePlayerStore((s) => s.capabilities);
+  const activeEmbed = usePlayerStore((s) => s.activeEmbed);
   const error = usePlayerStore((s) => s.error);
 
   const togglePlayPause = usePlayerStore((s) => s.togglePlayPause);
@@ -55,6 +58,7 @@ export function MiniPlayer() {
   const toggleFavoriteTrack = useLibraryStore((s) => s.toggleFavoriteTrack);
 
   const isQueueOpen = useNavigationStore((s) => s.isQueueOpen);
+  const isExpandedPlayerOpen = useNavigationStore((s) => s.isExpandedPlayerOpen);
   const toggleQueue = useNavigationStore((s) => s.toggleQueue);
   const setExpandedPlayerOpen = useNavigationStore((s) => s.setExpandedPlayerOpen);
   const openArtist = useNavigationStore((s) => s.openArtist);
@@ -62,6 +66,8 @@ export function MiniPlayer() {
 
   const currentTrack = queue[currentIndex] ?? null;
   if (!currentTrack) return null;
+
+  const safeExternalEmbedUrl = validateSafeExternalPlaybackUrl(activeEmbed?.sourceUrl);
 
   const isFavorite = favoriteTrackIds.includes(currentTrack.id);
   const effectiveDuration = durationSec > 0 ? durationSec : currentTrack.durationSec;
@@ -142,6 +148,47 @@ export function MiniPlayer() {
         </div>
       )}
 
+      {/* Mobile integrated embed stage when active & player is collapsed */}
+      {activeEmbed && !isExpandedPlayerOpen && (
+        <div className="md:hidden border-b border-[var(--border-subtle)] px-3 pt-2.5 pb-2 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="truncate text-[11px] font-medium text-[var(--text-secondary)]">
+              {activeEmbed.providerId === 'youtube'
+                ? 'YouTube Official Player'
+                : activeEmbed.providerId === 'soundcloud'
+                  ? 'SoundCloud Official Player'
+                  : 'Embedded Player'}
+            </span>
+            <div className="flex items-center gap-1 shrink-0">
+              {safeExternalEmbedUrl && (
+                <a
+                  href={safeExternalEmbedUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Open track source externally"
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-surface-elevated)] hover:text-[var(--text-primary)]"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => setExpandedPlayerOpen(true)}
+                aria-label="Expand player stage"
+                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-surface-elevated)] hover:text-[var(--text-primary)]"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+          <div
+            data-embed-stage="mobile-player"
+            aria-label={`${activeEmbed.trackTitle} mobile player stage`}
+            className="mx-auto h-[200px] w-[280px] max-w-full rounded-xl border border-[var(--border-subtle)] bg-black/50"
+          />
+        </div>
+      )}
+
       {/* Mobile progress hairline */}
       <div className="h-[2px] w-full bg-[var(--slider-track)] md:hidden">
         <div
@@ -168,6 +215,14 @@ export function MiniPlayer() {
             </p>
             <p className="text-[11px] text-[var(--text-secondary)] truncate">
               {currentTrack.artist}
+              {(isBusy || status === 'external') && (
+                <>
+                  <span aria-hidden="true" className="mx-1 text-[var(--text-muted)]">
+                    ·
+                  </span>
+                  <span className="text-[var(--text-muted)]">{statusTag}</span>
+                </>
+              )}
             </p>
           </div>
         </button>

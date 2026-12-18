@@ -51,7 +51,7 @@ export function PlaylistModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="playlist-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 p-4 backdrop-blur-[2px]"
     >
       <div className="w-full max-w-md rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-6 shadow-2xl">
         <div className="flex items-center justify-between gap-3">

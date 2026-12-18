@@ -72,6 +72,7 @@ export function ExpandedPlayer() {
   const isShuffled = usePlayerStore((s) => s.isShuffled);
   const contextLabel = usePlayerStore((s) => s.contextLabel);
   const capabilities = usePlayerStore((s) => s.capabilities);
+  const activeEmbed = usePlayerStore((s) => s.activeEmbed);
   const error = usePlayerStore((s) => s.error);
 
   const togglePlayPause = usePlayerStore((s) => s.togglePlayPause);
@@ -206,7 +207,15 @@ export function ExpandedPlayer() {
       {/* Main split body */}
       <div className="relative z-10 mx-auto flex w-full max-w-5xl flex-1 flex-col justify-center gap-10 px-6 py-8 lg:grid lg:grid-cols-[minmax(0,1fr)_370px] lg:items-center lg:gap-12">
         <div className="flex flex-col items-center">
-          {isVinylActive ? (
+          {activeEmbed ? (
+            <div className="w-full max-w-[440px]">
+              <div
+                data-embed-stage="expanded"
+                aria-label={`${currentTrack.title} embedded player stage`}
+                className="w-full aspect-video min-h-[220px] rounded-2xl border border-[var(--border-subtle)] bg-black/50 shadow-2xl shadow-black/50"
+              />
+            </div>
+          ) : isVinylActive ? (
             <div className="relative flex w-full max-w-[360px] sm:max-w-[420px] items-center justify-center py-2">
               {/* Positioning wrapper for Vinyl Disc peeking out behind the album sleeve */}
               <div

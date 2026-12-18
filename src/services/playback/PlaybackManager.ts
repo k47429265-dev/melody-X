@@ -112,7 +112,7 @@ export class PlaybackManager {
       currentProvider: currentTrack?.providerId ?? null,
       status: this.status,
       playbackMode: this.playbackMode,
-      isPlaying: this.status === 'playing' || this.status === 'buffering',
+      isPlaying: this.status === 'playing',
       positionSec: this.positionSec,
       durationSec: this.durationSec || currentTrack?.durationSec || 0,
       volume: this.volume,
