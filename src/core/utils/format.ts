@@ -60,8 +60,6 @@ export function formatProviderLabel(providerId: ProviderId): string {
       return 'Wikimedia Commons';
     case 'ccmixter':
       return 'ccMixter';
-    case 'itunes':
-      return 'Apple Previews';
     case 'radiobrowser':
       return 'Radio Browser';
     case 'soundcloud':

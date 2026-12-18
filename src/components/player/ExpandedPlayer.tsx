@@ -208,12 +208,17 @@ export function ExpandedPlayer() {
       <div className="relative z-10 mx-auto flex w-full max-w-5xl flex-1 flex-col justify-center gap-10 px-6 py-8 lg:grid lg:grid-cols-[minmax(0,1fr)_370px] lg:items-center lg:gap-12">
         <div className="flex flex-col items-center">
           {activeEmbed ? (
-            <div className="w-full max-w-[440px]">
+            <div className="w-full max-w-[440px] space-y-2.5">
               <div
                 data-embed-stage="expanded"
                 aria-label={`${currentTrack.title} embedded player stage`}
                 className="w-full aspect-video min-h-[220px] rounded-2xl border border-[var(--border-subtle)] bg-black/50 shadow-2xl shadow-black/50"
               />
+              {activeEmbed.providerId === 'youtube' && (
+                <p className="text-center text-[11px] font-medium text-[var(--text-muted)]">
+                  YouTube Fallback · No direct-audio source was available for this track
+                </p>
+              )}
             </div>
           ) : isVinylActive ? (
             <div className="relative flex w-full max-w-[360px] sm:max-w-[420px] items-center justify-center py-2">
@@ -402,7 +407,7 @@ export function ExpandedPlayer() {
 
             {/* Playback mode */}
             <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--text-muted)]">
-              <span>{currentTrack.isPreviewOnly ? '30s Preview' : capabilities.modeLabel}</span>
+              <span>{capabilities.modeLabel}</span>
             </div>
 
             {capabilities.limitationNote && (

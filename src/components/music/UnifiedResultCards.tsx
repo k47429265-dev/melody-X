@@ -35,8 +35,6 @@ function mapProviderIdToPhase2(providerId: MusicProviderId): ProviderId {
       return 'wikimedia';
     case 'ccmixter':
       return 'ccmixter';
-    case 'itunes':
-      return 'itunes';
     case 'radiobrowser':
       return 'radiobrowser';
     case 'jamendo':

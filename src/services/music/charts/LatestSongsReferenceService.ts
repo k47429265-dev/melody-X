@@ -1,26 +1,23 @@
 import {
-  areTrackRecordsSameRecording,
   cleanDisplayTitle,
   computeCanonicalTrackId,
+  isPreviewPlaybackSource,
+  isYouTubePlaybackSource,
   normalizeArtistForIdentity,
-  normalizeTitleForIdentity,
   unifiedTrackToAlternateSource,
 } from '../core/CanonicalTrackIdentity.ts';
 import { deduplicateTracks } from '../core/MusicDeduplicator.ts';
 import { cleanText, normalizeAlbum, normalizeArtist, normalizeTrack, sanitizeExternalUrl } from '../core/MusicNormalizer.ts';
 import { buildProviderRestrictedRights, stripHtmlToPlainText } from '../core/RightsMetadata.ts';
 import type { UnifiedAlbum, UnifiedArtist, UnifiedTrack } from '../core/types.ts';
-import { upgradeITunesArtwork } from '../providers/itunes/ITunesProvider.ts';
-import type { ITunesResultItemRaw, ITunesSearchResponse } from '../providers/itunes/itunes.types.ts';
 import { findBestYouTubeEmbedForTrack } from '../providers/youtube/YouTubePublicDiscovery.ts';
 import {
   buildOfficialYouTubeEmbedUrl,
   extractValidYouTubeVideoId,
-  validateAuthorizedDirectAudioUrl,
 } from '../../playback/MediaUrlValidator.ts';
 
 export interface ReferenceSourceStatus {
-  readonly id: 'spotify' | 'youtube-music' | 'apple-music';
+  readonly id: 'spotify' | 'youtube-music';
   readonly name: string;
   readonly status: 'ok' | 'error';
   readonly trackCount: number;
@@ -40,6 +37,10 @@ export interface LatestSongsResponse {
 export interface LatestSongsServiceOptions {
   readonly fetchFn?: typeof fetch;
   readonly cacheTtlMs?: number;
+  readonly resolveNonYouTubeTrack?: (
+    track: UnifiedTrack,
+    signal?: AbortSignal,
+  ) => Promise<UnifiedTrack | null>;
 }
 
 const SPOTIFY_PUBLIC_CHARTS_URL =
@@ -62,11 +63,6 @@ const YOUTUBE_MUSIC_FEEDS = [
     bucket: 'charts' as const,
   },
 ];
-
-const APPLE_MUSIC_RSS_URL =
-  'https://rss.marketingtools.apple.com/api/v2/us/music/most-played/25/songs.json';
-
-const ITUNES_ENRICH_SEARCH_URL = 'https://itunes.apple.com/search';
 
 const VIDEO_NOISE_SUFFIXES =
   /\s*[\(\[]\s*(?:official\s+)?(?:music\s+)?(?:video|audio|lyric\s+video|lyrics|visualizer|performance\s+video|hd|hq|4k)\s*[\)\]]/gi;
@@ -345,49 +341,6 @@ export function parseSpotifyPublicCharts(payload: SpotifyPublicChartsPayload): {
   return { tracks, albums, artists, chartDate };
 }
 
-interface AppleRssSongRaw {
-  readonly id?: string;
-  readonly name?: string;
-  readonly artistName?: string;
-  readonly releaseDate?: string;
-  readonly artworkUrl100?: string;
-  readonly url?: string;
-  readonly contentAdvisoryRating?: string;
-  readonly genres?: ReadonlyArray<{ readonly name?: string }>;
-}
-
-interface AppleRssPayload {
-  readonly feed?: {
-    readonly updated?: string;
-    readonly results?: readonly AppleRssSongRaw[];
-  };
-}
-
-function parseAppleRssSongs(payload: AppleRssPayload): UnifiedTrack[] {
-  const results = payload.feed?.results ?? [];
-  return results
-    .filter((item) => Boolean(item.id && item.name && item.artistName))
-    .map((item, idx) =>
-      normalizeTrack({
-        providerId: 'itunes',
-        providerTrackId: String(item.id),
-        title: cleanText(item.name, 'Trending Song'),
-        artist: cleanText(item.artistName, 'Artist'),
-        artworkUrl: upgradeITunesArtwork(item.artworkUrl100),
-        releaseDate: item.releaseDate ?? null,
-        genre: item.genres?.[0]?.name ?? 'Pop',
-        sourceUrl: sanitizeExternalUrl(item.url),
-        playbackType: 'external-link',
-        availability: 'available',
-        explicit: item.contentAdvisoryRating === 'Explicit',
-        metadata: {
-          chartRank: idx + 1,
-          chartRefs: ['apple-music'],
-        },
-      }),
-    );
-}
-
 function mergeChartMetadata(target: UnifiedTrack, reference: UnifiedTrack): UnifiedTrack {
   const existingRefs = Array.isArray(target.metadata.chartRefs)
     ? (target.metadata.chartRefs as string[])
@@ -412,37 +365,20 @@ function mergeChartMetadata(target: UnifiedTrack, reference: UnifiedTrack): Unif
   };
 }
 
-function doesITunesMatchTrack(candidate: ITunesResultItemRaw, target: UnifiedTrack): boolean {
-  const candTitle = normalizeTitleForIdentity(candidate.trackName);
-  const targetTitle = normalizeTitleForIdentity(target.title);
-  if (!candTitle || !targetTitle) return false;
-  if (
-    candTitle !== targetTitle &&
-    !candTitle.includes(targetTitle) &&
-    !targetTitle.includes(candTitle)
-  ) {
-    return false;
-  }
-
-  const candArtist = normalizeArtistForIdentity(candidate.artistName);
-  const targetArtist = normalizeArtistForIdentity(target.artist);
-  if (!candArtist.primary || !targetArtist.primary) return false;
-
-  return (
-    candArtist.primary === targetArtist.primary ||
-    candArtist.tokens.some((tok) => targetArtist.tokens.includes(tok))
-  );
-}
-
 export class LatestSongsReferenceService {
   private readonly fetchFn: typeof fetch;
   private readonly cacheTtlMs: number;
+  private readonly resolveNonYouTubeTrack?: (
+    track: UnifiedTrack,
+    signal?: AbortSignal,
+  ) => Promise<UnifiedTrack | null>;
   private cachedResponse: { expiresAt: number; data: LatestSongsResponse } | null = null;
   private inflight: Promise<LatestSongsResponse> | null = null;
 
   constructor(options: LatestSongsServiceOptions = {}) {
     this.fetchFn = options.fetchFn ?? fetch;
     this.cacheTtlMs = options.cacheTtlMs ?? 15 * 60_000;
+    this.resolveNonYouTubeTrack = options.resolveNonYouTubeTrack;
   }
 
   clearCache(): void {
@@ -536,21 +472,8 @@ export class LatestSongsReferenceService {
       };
     });
 
-    const applePromise = (async () => {
-      const res = await this.fetchWithTimeout(
-        APPLE_MUSIC_RSS_URL,
-        'application/json',
-        chartTimeoutMs,
-        signal,
-      );
-      if (!res.ok) throw new Error(`Apple RSS HTTP ${res.status}`);
-      const json = (await res.json()) as AppleRssPayload;
-      return parseAppleRssSongs(json);
-    })();
-
-    const [spotifySettled, appleSettled, ...ytSettled] = await Promise.allSettled([
+    const [spotifySettled, ...ytSettled] = await Promise.allSettled([
       spotifyPromise,
-      applePromise,
       ...ytPromises,
     ]);
 
@@ -587,16 +510,7 @@ export class LatestSongsReferenceService {
       chartDate: ytLatestTracks[0]?.releaseDate ?? ytChartTracks[0]?.releaseDate ?? null,
     });
 
-    const appleTracks = appleSettled.status === 'fulfilled' ? appleSettled.value : [];
-    referenceSources.push({
-      id: 'apple-music',
-      name: 'Apple Music Charts',
-      status: appleSettled.status === 'fulfilled' && appleTracks.length > 0 ? 'ok' : 'error',
-      trackCount: appleTracks.length,
-      chartDate: appleTracks[0]?.releaseDate ?? null,
-    });
-
-    // Cross-match Spotify + Apple + YouTube chart tracks into unified playable tracks
+    // Cross-match Spotify + YouTube Music chart tracks into unified full-length playable tracks
     const spotifyNewEntries = spotifyData.tracks.filter(
       (t) =>
         t.metadata.chartEntryStatus === 'NEW_ENTRY' ||
@@ -607,13 +521,11 @@ export class LatestSongsReferenceService {
     const rawGlobalCharts = [
       ...spotifyData.tracks.slice(0, 30),
       ...ytChartTracks,
-      ...appleTracks.slice(0, 20),
     ];
 
     const dedupedLatest = deduplicateTracks(rawLatest).items.slice(0, 20);
     const dedupedCharts = deduplicateTracks(rawGlobalCharts).items.slice(0, 25);
 
-    // Enrich tracks with full-length YouTube embeds + crisp iTunes metadata/fallback previews
     const enrichedLatest = await this.enrichWithFullPlayback(dedupedLatest, 12, signal);
     const enrichedCharts = await this.enrichWithFullPlayback(dedupedCharts, 18, signal);
 
@@ -636,9 +548,11 @@ export class LatestSongsReferenceService {
     const needsLookupIndices: number[] = [];
     for (let i = 0; i < tracks.length && needsLookupIndices.length < maxLookups; i += 1) {
       const t = tracks[i];
-      const isFullDirect =
-        t.playbackType === 'direct-audio' && t.metadata?.isPreviewStream !== true && t.providerId !== 'itunes';
-      if (!isFullDirect) {
+      const isNonYouTubeFull =
+        !isYouTubePlaybackSource(t) &&
+        !isPreviewPlaybackSource(t) &&
+        (t.playbackType === 'direct-audio' || t.playbackType === 'official-embed');
+      if (!isNonYouTubeFull) {
         needsLookupIndices.push(i);
       }
     }
@@ -651,160 +565,61 @@ export class LatestSongsReferenceService {
     await Promise.allSettled(
       needsLookupIndices.map(async (idx) => {
         const track = tracks[idx];
-        const hasFullEmbed = track.playbackType === 'official-embed';
+        const hasExistingYouTubeEmbed =
+          track.providerId === 'youtube' && track.playbackType === 'official-embed';
 
-        const [previewTrack, ytFullTrack] = await Promise.all([
-          this.lookupITunesPreviewForTrack(track, signal),
-          hasFullEmbed
-            ? Promise.resolve(null)
-            : findBestYouTubeEmbedForTrack({
-                title: track.title,
-                artist: track.artist,
-                durationSec: track.duration,
-                fetchFn: this.fetchFn,
-                signal,
-              }).catch(() => null),
-        ]);
+        // Case 1: Try authorized full-length non-YouTube resolver if configured
+        if (this.resolveNonYouTubeTrack) {
+          const nonYtMatch = await this.resolveNonYouTubeTrack(track, signal).catch(
+            () => null,
+          );
+          if (
+            nonYtMatch &&
+            !isYouTubePlaybackSource(nonYtMatch) &&
+            !isPreviewPlaybackSource(nonYtMatch)
+          ) {
+            const alts = [...(track.alternateSources ?? [])];
+            if (hasExistingYouTubeEmbed || track.sourceUrl) {
+              alts.push(unifiedTrackToAlternateSource(track));
+            }
+            updated[idx] = mergeMatchingUnifiedTracksSafe(nonYtMatch, track, alts);
+            return;
+          }
+        }
 
-        // Case 1: Existing YouTube / official full-length embed — keep full playback as primary!
-        if (hasFullEmbed) {
-          if (!previewTrack) return;
-          const previewAlt = unifiedTrackToAlternateSource(previewTrack);
-          const existingAlts = track.alternateSources ?? [];
-          const dedupedAlts = [
-            ...existingAlts,
-            ...(existingAlts.some((a) => a.id === previewAlt.id) ? [] : [previewAlt]),
-          ];
-          updated[idx] = {
-            ...track,
-            album: track.album ?? previewTrack.album,
-            artworkUrl: track.artworkUrl ?? previewTrack.artworkUrl,
-            duration: track.duration ?? previewTrack.duration,
-            releaseDate: track.releaseDate ?? previewTrack.releaseDate,
-            genre: track.genre ?? previewTrack.genre,
-            alternateSources: dedupedAlts,
-          };
+        // Case 2: Keep existing full-length YouTube embed fallback if present
+        if (hasExistingYouTubeEmbed) {
           return;
         }
 
-        // Case 2: Resolved a full-length YouTube embed for a Spotify/Apple chart entry!
-        if (ytFullTrack) {
-          const fullWithMeta: UnifiedTrack = {
-            ...ytFullTrack,
-            album: previewTrack?.album ?? track.album,
-            artworkUrl: previewTrack?.artworkUrl ?? track.artworkUrl ?? ytFullTrack.artworkUrl,
-            duration: ytFullTrack.duration ?? previewTrack?.duration ?? track.duration,
-            releaseDate: previewTrack?.releaseDate ?? track.releaseDate,
-            genre: previewTrack?.genre ?? track.genre,
-          };
+        // Case 3: Chart track has no full-length playback -> resolve full-length YouTube official embed
+        const ytFallbackTrack = await findBestYouTubeEmbedForTrack({
+          title: track.title,
+          artist: track.artist,
+          durationSec: track.duration,
+          fetchFn: this.fetchFn,
+          signal,
+        }).catch(() => null);
+
+        if (ytFallbackTrack) {
           const alts = [...(track.alternateSources ?? [])];
-          if (previewTrack) {
-            alts.push(unifiedTrackToAlternateSource(previewTrack));
-          }
           if (track.sourceUrl) {
             alts.push(unifiedTrackToAlternateSource(track));
           }
-          updated[idx] = mergeMatchingUnifiedTracksSafe(fullWithMeta, track, alts);
-          return;
-        }
-
-        // Case 3: No full-length source found — fall back cleanly to 30s iTunes preview
-        if (
-          previewTrack &&
-          (areTrackRecordsSameRecording(previewTrack, track) ||
-            track.providerId === 'mock' ||
-            track.providerId === 'itunes')
-        ) {
-          updated[idx] = mergeMatchingUnifiedTracksSafe(
-            previewTrack,
-            track,
-            track.alternateSources ?? [],
-          );
+          const ytWithMeta: UnifiedTrack = {
+            ...ytFallbackTrack,
+            album: track.album ?? ytFallbackTrack.album,
+            artworkUrl: track.artworkUrl ?? ytFallbackTrack.artworkUrl,
+            duration: ytFallbackTrack.duration ?? track.duration,
+            releaseDate: track.releaseDate ?? ytFallbackTrack.releaseDate,
+            genre: track.genre ?? ytFallbackTrack.genre,
+          };
+          updated[idx] = mergeMatchingUnifiedTracksSafe(ytWithMeta, track, alts);
         }
       }),
     );
 
     return updated;
-  }
-
-  private async lookupITunesPreviewForTrack(
-    track: UnifiedTrack,
-    signal?: AbortSignal,
-  ): Promise<UnifiedTrack | null> {
-    try {
-      const url = new URL(ITUNES_ENRICH_SEARCH_URL);
-      const queryArtist = normalizeArtistForIdentity(track.artist).primary || track.artist;
-      const queryTitle = cleanDisplayTitle(track.title);
-      url.searchParams.set('term', `${queryArtist} ${queryTitle}`);
-      url.searchParams.set('media', 'music');
-      url.searchParams.set('entity', 'song');
-      url.searchParams.set('country', 'US');
-      url.searchParams.set('limit', '3');
-
-      const isServerless =
-        typeof process !== 'undefined' &&
-        Boolean(process.env?.VERCEL || process.env?.AWS_LAMBDA_FUNCTION_NAME);
-      const lookupTimeoutMs = isServerless ? 2500 : 3500;
-      const response = await this.fetchWithTimeout(
-        url.toString(),
-        'application/json',
-        lookupTimeoutMs,
-        signal,
-      );
-      if (!response.ok) return null;
-
-      const data = (await response.json()) as ITunesSearchResponse;
-      const hit = (data.results ?? []).find(
-        (item) =>
-          Boolean(item.trackId) &&
-          validateAuthorizedDirectAudioUrl(item.previewUrl, 'itunes') !== null &&
-          doesITunesMatchTrack(item, track),
-      );
-      if (!hit) return null;
-
-      const previewUrl = validateAuthorizedDirectAudioUrl(hit.previewUrl, 'itunes');
-      if (!previewUrl) return null;
-
-      const title = cleanDisplayTitle(hit.trackName || track.title);
-      const artist = cleanText(hit.artistName, track.artist);
-      const durationSec =
-        typeof hit.trackTimeMillis === 'number' && hit.trackTimeMillis > 0
-          ? Math.max(1, Math.round(hit.trackTimeMillis / 1000))
-          : track.duration;
-
-      return normalizeTrack({
-        providerId: 'itunes',
-        providerTrackId: String(hit.trackId),
-        title,
-        artist,
-        artistId: hit.artistId ? String(hit.artistId) : null,
-        album: hit.collectionName ? cleanText(hit.collectionName) : track.album,
-        albumId: hit.collectionId ? String(hit.collectionId) : null,
-        artworkUrl: track.artworkUrl ?? upgradeITunesArtwork(hit.artworkUrl100),
-        duration: durationSec,
-        releaseDate: hit.releaseDate ? hit.releaseDate.slice(0, 10) : track.releaseDate,
-        genre: hit.primaryGenreName ?? track.genre,
-        sourceUrl: sanitizeExternalUrl(hit.trackViewUrl) ?? track.sourceUrl,
-        playbackType: 'direct-audio',
-        availability: 'available',
-        explicit: track.explicit || hit.trackExplicitness === 'explicit',
-        rights: buildProviderRestrictedRights({
-          providerName: 'Apple Previews',
-          playbackPermission: 'direct-stream-allowed',
-          licenseName: 'Apple iTunes Preview (30s Official Preview)',
-          licenseUrl: 'https://www.apple.com/legal/internet-services/itunes/',
-          attributionText: `"${title}" by ${artist}`,
-        }),
-        metadata: {
-          directAudioUrl: previewUrl,
-          audioStreamUrl: previewUrl,
-          isPreviewStream: true,
-          previewDurationSec: 30,
-        },
-      });
-    } catch {
-      return null;
-    }
   }
 }
 

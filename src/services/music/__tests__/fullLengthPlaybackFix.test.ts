@@ -35,20 +35,20 @@ async function withServer(
 }
 
 describe('Full-Length Playback Resolution & 30s Preview Prevention', () => {
-  it('scores full direct-audio > full official-embed > 30s preview direct-audio > external-link', () => {
+  it('scores full direct-audio > non-YouTube embed > YouTube fallback > preview clips > external-link', () => {
     const fullDirect = scorePlaybackSourcePriority({
       providerId: 'archive',
       playbackType: 'direct-audio',
       availability: 'available',
     });
-    const fullEmbed = scorePlaybackSourcePriority({
-      providerId: 'youtube',
+    const nonYouTubeEmbed = scorePlaybackSourcePriority({
+      providerId: 'soundcloud',
       playbackType: 'official-embed',
       availability: 'available',
     });
-    const itunesPreview = scorePlaybackSourcePriority({
-      providerId: 'itunes',
-      playbackType: 'direct-audio',
+    const youtubeEmbed = scorePlaybackSourcePriority({
+      providerId: 'youtube',
+      playbackType: 'official-embed',
       availability: 'available',
     });
     const flaggedPreview = scorePlaybackSourcePriority({
@@ -63,16 +63,16 @@ describe('Full-Length Playback Resolution & 30s Preview Prevention', () => {
       availability: 'available',
     });
 
-    assert.ok(fullDirect > fullEmbed);
-    assert.ok(fullEmbed > itunesPreview);
-    assert.ok(fullEmbed > flaggedPreview);
-    assert.ok(itunesPreview > externalLink);
+    assert.ok(fullDirect > nonYouTubeEmbed);
+    assert.ok(nonYouTubeEmbed > youtubeEmbed);
+    assert.ok(youtubeEmbed > flaggedPreview);
+    assert.ok(flaggedPreview > externalLink);
 
     assert.equal(
       isPreviewPlaybackSource({
-        providerId: 'itunes',
+        providerId: 'jamendo',
         playbackType: 'direct-audio',
-        metadata: {},
+        metadata: { isPreviewStream: true },
       }),
       true,
     );
@@ -260,15 +260,15 @@ describe('Full-Length Playback Resolution & 30s Preview Prevention', () => {
     });
   });
 
-  it('upgrades 30s preview tracks across playQueue and nextTrack transitions in PlaybackManager', async () => {
+  it('upgrades preview-flagged tracks or refuses 30s playback when no full-length source exists', async () => {
     const registry = new PlaybackRegistry();
     const demoAdapter = new DemoSimulationAdapter();
     registry.register(demoAdapter);
 
     const previewTrackA: PlayableTrack = {
-      id: 'itunes:track:1001',
-      providerId: 'itunes',
-      musicProviderId: 'itunes',
+      id: 'preview:track:1001',
+      providerId: 'jamendo',
+      musicProviderId: 'jamendo',
       providerTrackId: '1001',
       title: 'Shape of You',
       artist: 'Ed Sheeran',
@@ -278,8 +278,8 @@ describe('Full-Length Playback Resolution & 30s Preview Prevention', () => {
       artworkUrl: null,
       durationSec: 234,
       playbackMethod: 'direct-audio',
-      streamUrl: 'https://audio-ssl.itunes.apple.com/preview-a.m4a',
-      sourceUrl: 'https://music.apple.com/track/1001',
+      streamUrl: 'https://mp3d.jamendo.com/?trackid=1001',
+      sourceUrl: 'https://www.jamendo.com/track/1001',
       availabilityStatus: 'available',
       genre: 'Pop',
       releaseYear: 2017,
@@ -290,11 +290,12 @@ describe('Full-Length Playback Resolution & 30s Preview Prevention', () => {
 
     const previewTrackB: PlayableTrack = {
       ...previewTrackA,
-      id: 'itunes:track:1002',
+      id: 'preview:track:1002',
       providerTrackId: '1002',
       title: 'Blinding Lights',
       artist: 'The Weeknd',
-      streamUrl: 'https://audio-ssl.itunes.apple.com/preview-b.m4a',
+      streamUrl: 'https://mp3d.jamendo.com/?trackid=1002',
+      sourceUrl: 'https://www.jamendo.com/track/1002',
     };
 
     const upgradedIds: string[] = [];
@@ -321,8 +322,19 @@ describe('Full-Length Playback Resolution & 30s Preview Prevention', () => {
     await manager.nextTrack(false);
     assert.equal(manager.getSnapshot().currentTrack?.id, 'full:1002');
     assert.equal(manager.getSnapshot().currentTrack?.isPreviewOnly, false);
-    assert.deepEqual(upgradedIds, ['itunes:track:1001', 'itunes:track:1002']);
+    assert.deepEqual(upgradedIds, ['preview:track:1001', 'preview:track:1002']);
 
     await manager.dispose();
+
+    // Verify un-upgradable preview clips are never played directly
+    const strictManager = new PlaybackManager({
+      registry,
+      resolveNonYouTubeTrack: async () => null,
+      resolveYouTubeFallback: async () => null,
+    });
+    await strictManager.playTrack(previewTrackA);
+    assert.equal(strictManager.getSnapshot().status, 'error');
+    assert.equal(strictManager.getSnapshot().error?.code, 'UNAVAILABLE_TRACK');
+    await strictManager.dispose();
   });
 });

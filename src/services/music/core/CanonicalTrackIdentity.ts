@@ -478,9 +478,6 @@ export function isPreviewPlaybackSource(source: {
 }): boolean {
   if (source.isPreviewStream === true) return true;
   if (source.metadata?.isPreviewStream === true) return true;
-  if (source.providerId === 'itunes' && source.playbackType === 'direct-audio') {
-    return true;
-  }
   if (
     source.rights?.licenseName &&
     /\b30s\b|\b30-second\b|\bpreview\b/i.test(source.rights.licenseName)
@@ -490,10 +487,16 @@ export function isPreviewPlaybackSource(source: {
   return false;
 }
 
+export function isYouTubePlaybackSource(source: {
+  readonly providerId?: string | null;
+}): boolean {
+  return (source.providerId ?? '').toLowerCase() === 'youtube';
+}
+
 /**
- * Scores a playback source so canonical merging always selects full-length
- * eligible listening experiences first (full direct-audio > full official-embed >
- * 30s preview clip > external-link) while keeping all others as internal fallbacks.
+ * Scores a playback source strictly following full-length Non-YouTube-First policy:
+ * full direct-audio > full non-YouTube official-embed > full YouTube official-embed >
+ * 30s preview clip > external-link > mock-demo.
  */
 export function scorePlaybackSourcePriority(source: {
   readonly providerId?: string;
@@ -508,6 +511,7 @@ export function scorePlaybackSourcePriority(source: {
 }): number {
   let score = 0;
   const isPreview = isPreviewPlaybackSource(source);
+  const isYouTube = isYouTubePlaybackSource(source);
 
   if (source.availability === 'available') {
     score += 50;
@@ -519,10 +523,12 @@ export function scorePlaybackSourcePriority(source: {
 
   switch (source.playbackType) {
     case 'direct-audio':
-      score += isPreview ? 55 : 100;
+      // Full-length authorized direct audio beats everything; preview clips are strictly penalized
+      score += isPreview ? 45 : 140;
       break;
     case 'official-embed':
-      score += 85;
+      // Full-length non-YouTube embeds stay ahead of YouTube fallback; YouTube beats preview clips
+      score += isYouTube ? 90 : 115;
       break;
     case 'external-link':
       score += 30;
@@ -540,6 +546,100 @@ export function scorePlaybackSourcePriority(source: {
   if (normalizeAlbumForIdentity(source.album)) score += 3;
 
   return score;
+}
+
+export interface TrackIdentityValidationResult {
+  readonly matches: boolean;
+  readonly reason: string;
+}
+
+/**
+ * Validates that a resolved fallback or candidate track truly matches the target
+ * song's canonical identity (title, artist, variant qualifier, and duration tolerance)
+ * before allowing playback.
+ */
+export function validateTrackIdentityMatch(
+  target: TrackIdentityLike & {
+    readonly isPreviewStream?: boolean;
+    readonly providerId?: string;
+    readonly playbackType?: MusicPlaybackType;
+  },
+  candidate: TrackIdentityLike & {
+    readonly isPreviewStream?: boolean;
+    readonly providerId?: string;
+    readonly playbackType?: MusicPlaybackType;
+  },
+  options?: { readonly maxDurationDiffSec?: number },
+): TrackIdentityValidationResult {
+  const isrcA = extractNormalizedIsrc(target.isrc ?? target.metadata);
+  const isrcB = extractNormalizedIsrc(candidate.isrc ?? candidate.metadata);
+  if (isrcA && isrcB) {
+    return isrcA === isrcB
+      ? { matches: true, reason: 'Matched exact ISRC.' }
+      : { matches: false, reason: 'ISRC mismatch.' };
+  }
+
+  const targetTitle = normalizeTitleForIdentity(target.title);
+  const candTitle = normalizeTitleForIdentity(candidate.title);
+  if (!targetTitle || !candTitle) {
+    return { matches: false, reason: 'Missing normalized track title.' };
+  }
+
+  const titlesEquivalent =
+    targetTitle === candTitle ||
+    (candTitle.length >= 4 &&
+      targetTitle.length >= 4 &&
+      (candTitle.includes(targetTitle) || targetTitle.includes(candTitle)));
+  if (!titlesEquivalent) {
+    return { matches: false, reason: 'Track title does not match target song.' };
+  }
+
+  const targetVariant = extractRecordingVariantSignature({
+    title: target.title,
+    album: target.album,
+    metadata: target.metadata,
+  });
+  const candVariant = extractRecordingVariantSignature({
+    title: candidate.title,
+    album: candidate.album,
+    metadata: candidate.metadata,
+  });
+  if (targetVariant !== candVariant) {
+    return { matches: false, reason: `Recording variant mismatch (${targetVariant} vs ${candVariant}).` };
+  }
+
+  const targetArtist = normalizeArtistForIdentity(target.artist);
+  const candArtist = normalizeArtistForIdentity(candidate.artist);
+  const hasUnknownArtist =
+    !targetArtist.primary ||
+    !candArtist.primary ||
+    targetArtist.primary === 'unknown artist' ||
+    candArtist.primary === 'unknown artist';
+  if (hasUnknownArtist) {
+    return { matches: false, reason: 'Artist identity cannot be verified.' };
+  }
+
+  const artistsMatch =
+    targetArtist.full === candArtist.full ||
+    targetArtist.primary === candArtist.primary ||
+    candArtist.tokens.some((t) => t.length > 1 && targetArtist.tokens.includes(t));
+  if (!artistsMatch) {
+    return { matches: false, reason: 'Artist does not match target track.' };
+  }
+
+  const durA = extractDurationSec(target);
+  const durB = extractDurationSec(candidate);
+  const maxDiff = options?.maxDurationDiffSec ?? 15;
+  if (durA !== null && durB !== null) {
+    if (Math.abs(durA - durB) > maxDiff) {
+      return {
+        matches: false,
+        reason: `Duration differs by ${Math.abs(durA - durB)}s (tolerance ${maxDiff}s).`,
+      };
+    }
+  }
+
+  return { matches: true, reason: 'Title, artist, variant, and duration verified.' };
 }
 
 function pickBestTitle(a: string, b: string): string {

@@ -269,14 +269,12 @@ function computeTrackRelevanceScore(
     score -= 220;
   }
 
-  // Quality & metadata completeness tie-breakers (strongly prefer full-length streams over 30s previews)
-  const isPreviewClip =
-    track.metadata?.isPreviewStream === true ||
-    (track.providerId === 'itunes' && track.playbackType === 'direct-audio');
+  // Non-YouTube-First quality tie-breakers: full direct-audio > non-YouTube embeds > YouTube fallback
+  const isPreviewClip = track.metadata?.isPreviewStream === true;
   if (track.playbackType === 'direct-audio') {
-    score += isPreviewClip ? 8 : 42;
+    score += isPreviewClip ? -40 : 52;
   } else if (track.playbackType === 'official-embed') {
-    score += 30;
+    score += track.providerId === 'youtube' ? 14 : 34;
   }
   if (track.artworkUrl) {
     score += 14;
@@ -622,8 +620,15 @@ export class MusicEngine {
       }
     }
 
+    const nonYouTubeProviders = explicitProviders
+      ? targetProviders
+      : targetProviders.filter((p) => p.id !== 'youtube' && p.id !== 'mock');
+    const deferredYouTubeProviders = explicitProviders
+      ? []
+      : targetProviders.filter((p) => p.id === 'youtube');
+
     const executions = await Promise.all(
-      targetProviders.map((provider) =>
+      nonYouTubeProviders.map((provider) =>
         this.executeProviderSearch(provider, {
           query,
           types,
@@ -644,7 +649,7 @@ export class MusicEngine {
     const albumProviderRanks = new Map<string, number>();
     const artistProviderRanks = new Map<string, number>();
 
-    for (const exec of executions) {
+    const collectExecution = (exec: SingleProviderExecution) => {
       providerStatuses.push(exec.status);
       exec.tracks.forEach((t, idx) => {
         const key = t.canonicalId ?? t.id;
@@ -659,6 +664,61 @@ export class MusicEngine {
       allTracks.push(...exec.tracks);
       allAlbums.push(...exec.albums);
       allArtists.push(...exec.artists);
+    };
+
+    for (const exec of executions) {
+      collectExecution(exec);
+    }
+
+    // Non-YouTube-First discovery: only query YouTube if non-YouTube providers failed
+    // to yield any relevant playable match for the query.
+    if (deferredYouTubeProviders.length > 0 && !request.signal?.aborted) {
+      const parsedQuery = parseQueryForRelevance(query);
+      const hasPlayableNonYouTubeTrack = allTracks.some(
+        (t) =>
+          t.providerId !== 'youtube' &&
+          t.availability === 'available' &&
+          (t.playbackType === 'direct-audio' || t.playbackType === 'official-embed') &&
+          (!parsedQuery.shouldFilterUnrelated ||
+            computeTrackRelevanceScore(t, parsedQuery) > 0),
+      );
+      const hasNonTrackResults =
+        !types.includes('track') && (allAlbums.length > 0 || allArtists.length > 0);
+
+      if (!hasPlayableNonYouTubeTrack && !hasNonTrackResults) {
+        const ytExecutions = await Promise.all(
+          deferredYouTubeProviders.map((provider) =>
+            this.executeProviderSearch(provider, {
+              query,
+              types,
+              limit,
+              page,
+              timeoutMs,
+              parentSignal: request.signal,
+            }),
+          ),
+        );
+        for (const exec of ytExecutions) {
+          collectExecution(exec);
+        }
+      } else {
+        for (const provider of deferredYouTubeProviders) {
+          const info = provider.getProviderInfo();
+          if (!info.configured) {
+            providerStatuses.push({
+              providerId: info.id,
+              displayName: info.displayName,
+              status: 'unconfigured',
+              durationMs: 0,
+              resultCount: 0,
+              hasMore: false,
+              isMock: info.isMock,
+              errorCode: 'PROVIDER_NOT_CONFIGURED',
+              errorMessage: `${info.displayName} requires API credentials (${info.requiredEnvVars.join(', ')}) to search live results.`,
+            });
+          }
+        }
+      }
     }
 
     // Optional fallback to Mock provider when all real providers failed or were unconfigured

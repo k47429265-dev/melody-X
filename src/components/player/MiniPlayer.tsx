@@ -79,6 +79,8 @@ export function MiniPlayer() {
   const isBusy = status === 'loading' || status === 'buffering';
   const isLocalArtist = currentTrack.providerId === 'placeholder';
 
+  const isYouTubeFallback = activeEmbed?.providerId === 'youtube';
+
   const statusTag =
     status === 'loading'
       ? 'Loading...'
@@ -86,8 +88,8 @@ export function MiniPlayer() {
         ? 'Buffering...'
         : status === 'external'
           ? 'External Only'
-          : currentTrack.isPreviewOnly
-            ? '30s Preview'
+          : isYouTubeFallback
+            ? 'YouTube Fallback'
             : capabilities.modeLabel;
 
   const playerContainerClass =
@@ -215,7 +217,7 @@ export function MiniPlayer() {
             </p>
             <p className="text-[11px] text-[var(--text-secondary)] truncate">
               {currentTrack.artist}
-              {(isBusy || status === 'external') && (
+              {(isBusy || status === 'external' || isYouTubeFallback) && (
                 <>
                   <span aria-hidden="true" className="mx-1 text-[var(--text-muted)]">
                     ·
@@ -295,7 +297,7 @@ export function MiniPlayer() {
               ) : (
                 <span>{currentTrack.artist}</span>
               )}
-              {(isBusy || status === 'external') && (
+              {(isBusy || status === 'external' || isYouTubeFallback) && (
                 <>
                   <span aria-hidden="true" className="mx-1.5 text-[var(--text-muted)]">
                     ·

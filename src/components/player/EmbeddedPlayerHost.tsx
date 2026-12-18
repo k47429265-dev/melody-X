@@ -89,7 +89,7 @@ interface StageGeometry {
   readonly left: number;
   readonly width: number;
   readonly height: number;
-  readonly mode: 'expanded' | 'mobile-player' | 'desktop-sidebar' | 'fallback';
+  readonly mode: 'expanded' | 'mobile-player' | 'desktop-dock';
 }
 
 function findActiveStageElement(isExpanded: boolean): {
@@ -97,7 +97,7 @@ function findActiveStageElement(isExpanded: boolean): {
   mode: StageGeometry['mode'];
 } {
   if (typeof document === 'undefined') {
-    return { element: null, mode: 'fallback' };
+    return { element: null, mode: 'desktop-dock' };
   }
 
   if (isExpanded) {
@@ -110,29 +110,23 @@ function findActiveStageElement(isExpanded: boolean): {
     }
   }
 
-  const candidates: Array<{ selector: string; mode: StageGeometry['mode'] }> = [
-    { selector: '[data-embed-stage="mobile-player"]', mode: 'mobile-player' },
-    { selector: '[data-embed-stage="desktop-sidebar"]', mode: 'desktop-sidebar' },
-  ];
-
-  for (const { selector, mode } of candidates) {
-    const node = document.querySelector<HTMLElement>(selector);
-    if (!node) continue;
-    const rect = node.getBoundingClientRect();
+  const mobileStage = document.querySelector<HTMLElement>('[data-embed-stage="mobile-player"]');
+  if (mobileStage) {
+    const rect = mobileStage.getBoundingClientRect();
     if (rect.width >= 100 && rect.height >= 100) {
-      return { element: node, mode };
+      return { element: mobileStage, mode: 'mobile-player' };
     }
   }
 
-  return { element: null, mode: 'fallback' };
+  return { element: null, mode: 'desktop-dock' };
 }
 
 /**
  * Policy-compliant persistent host for official provider embedded players
  * (YouTube IFrame API, SoundCloud Widget, and Internet Archive official embed).
- * Aligns seamlessly into the active Melody X player stage slot
- * (ExpandedPlayer center stage, desktop Sidebar Now Playing stage, or mobile MiniPlayer stage)
- * without ever unmounting the iframe during view transitions or detaching as a floating popup.
+ * Aligns seamlessly into ExpandedPlayer center stage, mobile MiniPlayer stage,
+ * or docked desktop stage above the bottom music player without hiding the iframe
+ * or reloading it during view transitions.
  */
 export function EmbeddedPlayerHost() {
   const activeEmbed = usePlayerStore((s) => s.activeEmbed);
@@ -154,29 +148,45 @@ export function EmbeddedPlayerHost() {
     }
 
     const { element, mode } = findActiveStageElement(isExpanded);
-    if (!element) {
-      setStageGeometry((prev) =>
-        prev && prev.mode === 'fallback'
-          ? prev
-          : {
-              top: 16,
-              left: 16,
-              width: 240,
-              height: 200,
-              mode: 'fallback',
-            },
-      );
-      return;
-    }
+    let next: StageGeometry;
 
-    const rect = element.getBoundingClientRect();
-    const next: StageGeometry = {
-      top: Math.round(rect.top),
-      left: Math.round(rect.left),
-      width: Math.max(200, Math.round(rect.width)),
-      height: Math.max(200, Math.round(rect.height)),
-      mode,
-    };
+    if (!element) {
+      const dockWidth = 256;
+      const dockHeight = 200;
+      const playerBar =
+        typeof document !== 'undefined'
+          ? document.querySelector<HTMLElement>('section[aria-label="Music player"]')
+          : null;
+      const playerRect = playerBar?.getBoundingClientRect();
+      const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1280;
+      const viewportH = typeof window !== 'undefined' ? window.innerHeight : 720;
+
+      const top =
+        playerRect && playerRect.height > 0
+          ? Math.max(16, Math.round(playerRect.top - dockHeight - 12))
+          : Math.max(16, Math.round(viewportH - dockHeight - 96));
+      const left =
+        playerRect && playerRect.width > 0
+          ? Math.max(16, Math.round(playerRect.right - dockWidth - 16))
+          : Math.max(16, Math.round(viewportW - dockWidth - 16));
+
+      next = {
+        top,
+        left,
+        width: dockWidth,
+        height: dockHeight,
+        mode: 'desktop-dock',
+      };
+    } else {
+      const rect = element.getBoundingClientRect();
+      next = {
+        top: Math.round(rect.top),
+        left: Math.round(rect.left),
+        width: Math.max(200, Math.round(rect.width)),
+        height: Math.max(200, Math.round(rect.height)),
+        mode,
+      };
+    }
 
     setStageGeometry((prev) =>
       prev &&
@@ -214,6 +224,10 @@ export function EmbeddedPlayerHost() {
     const { element } = findActiveStageElement(isExpanded);
     if (element && resizeObserver) {
       resizeObserver.observe(element);
+    }
+    const playerBar = document.querySelector<HTMLElement>('section[aria-label="Music player"]');
+    if (playerBar && resizeObserver) {
+      resizeObserver.observe(playerBar);
     }
     if (resizeObserver && document.body) {
       resizeObserver.observe(document.body);
@@ -343,9 +357,9 @@ export function EmbeddedPlayerHost() {
         height: `${stageGeometry.height}px`,
       }
     : {
-        top: '16px',
-        left: '16px',
-        width: '240px',
+        bottom: '96px',
+        right: '16px',
+        width: '256px',
         height: '200px',
       };
 

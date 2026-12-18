@@ -12,7 +12,6 @@ export type MusicProviderId =
   | 'openverse'
   | 'wikimedia'
   | 'ccmixter'
-  | 'itunes'
   | 'radiobrowser'
   | 'youtube'
   | 'soundcloud'

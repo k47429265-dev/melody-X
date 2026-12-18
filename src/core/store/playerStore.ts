@@ -6,10 +6,18 @@ import {
   buildDeviceSessionSnapshot,
   type RestoreSessionPayload,
 } from '../../services/continuity/PlaybackSessionSync';
-import type { TrackAlternateSource } from '../../services/music/core/types';
+import type {
+  TrackAlternateSource,
+  UnifiedTrack,
+} from '../../services/music/core/types';
 import { musicApiClient } from '../../services/music/client/MusicApiClient';
-import { isPreviewPlaybackSource, unifiedTrackToAlternateSource } from '../../services/music/core/CanonicalTrackIdentity';
+import {
+  isPreviewPlaybackSource,
+  isYouTubePlaybackSource,
+  unifiedTrackToAlternateSource,
+} from '../../services/music/core/CanonicalTrackIdentity';
 import { usePersonalizationStore } from '../../services/personalization/personalizationStore';
+import { useNavigationStore } from './navigationStore';
 import {
   createPlaybackController,
   type PlaybackControllerInstance,
@@ -25,9 +33,301 @@ import type {
 import { webAudioEqualizer } from '../../services/playback/WebAudioEqualizer';
 import { upsertPlaybackSessionToCloud } from '../../services/supabase/personalizationDb';
 
+function mapUnifiedFallbackToPlayableTrack(
+  resolved: UnifiedTrack,
+  baseTrack: PlayableTrack,
+  options?: { readonly includeBaseAsAlternate?: boolean },
+): PlayableTrack | null {
+  const fullEmbed =
+    typeof resolved.metadata.embedUrl === 'string'
+      ? resolved.metadata.embedUrl
+      : typeof resolved.metadata.widgetEmbedUrl === 'string'
+        ? resolved.metadata.widgetEmbedUrl
+        : null;
+  const fullStream =
+    typeof resolved.metadata.audioStreamUrl === 'string'
+      ? resolved.metadata.audioStreamUrl
+      : typeof resolved.metadata.directAudioUrl === 'string'
+        ? resolved.metadata.directAudioUrl
+        : null;
+
+  if (!fullEmbed && !fullStream) {
+    return null;
+  }
+
+  const baseAlt: TrackAlternateSource = {
+    id: baseTrack.id,
+    providerId:
+      baseTrack.musicProviderId ??
+      (baseTrack.providerId === 'internet-archive'
+        ? 'archive'
+        : baseTrack.providerId === 'placeholder'
+          ? 'mock'
+          : baseTrack.providerId),
+    providerTrackId: baseTrack.providerTrackId ?? baseTrack.id,
+    sourceUrl: baseTrack.sourceUrl,
+    streamUrl: baseTrack.streamUrl ?? null,
+    embedUrl: baseTrack.embedUrl ?? null,
+    playbackType:
+      baseTrack.playbackMethod === 'placeholder'
+        ? 'mock-demo'
+        : baseTrack.playbackMethod,
+    availability:
+      baseTrack.availabilityStatus === 'placeholder'
+        ? 'mock'
+        : baseTrack.availabilityStatus,
+    ...(baseTrack.isPreviewOnly ? { isPreviewStream: true } : {}),
+  };
+
+  const existingAlts = baseTrack.alternateSources ?? [];
+  const selfAltId = unifiedTrackToAlternateSource(resolved).id;
+  const mergedAlts = [
+    ...existingAlts.filter((a) => a.id !== resolved.id && a.id !== baseAlt.id),
+    ...(options?.includeBaseAsAlternate && baseAlt.id !== resolved.id ? [baseAlt] : []),
+    ...(resolved.alternateSources ?? []).filter(
+      (a) => a.id !== resolved.id && a.id !== selfAltId && a.id !== baseAlt.id,
+    ),
+  ];
+
+  const isResolvedPreview = isPreviewPlaybackSource(resolved);
+
+  return {
+    ...baseTrack,
+    id: resolved.id,
+    providerId:
+      resolved.providerId === 'archive'
+        ? 'internet-archive'
+        : resolved.providerId === 'mock'
+          ? 'placeholder'
+          : resolved.providerId,
+    musicProviderId: resolved.providerId,
+    providerTrackId: resolved.providerTrackId,
+    playbackMethod:
+      resolved.playbackType === 'direct-audio' ? 'direct-audio' : 'official-embed',
+    sourceUrl: resolved.sourceUrl ?? baseTrack.sourceUrl,
+    streamUrl: fullStream,
+    embedUrl: fullEmbed,
+    durationSec: baseTrack.durationSec > 0 ? baseTrack.durationSec : resolved.duration ?? 0,
+    artworkUrl: baseTrack.artworkUrl ?? resolved.artworkUrl,
+    isPreviewOnly: isResolvedPreview,
+    availabilityStatus:
+      resolved.availability === 'mock'
+        ? 'placeholder'
+        : resolved.availability === 'requires-auth'
+          ? 'unavailable'
+          : resolved.availability,
+    alternateSources: mergedAlts,
+  };
+}
+
+function isTrackPreviewOnly(track: PlayableTrack): boolean {
+  return track.isPreviewOnly === true;
+}
+
+function promoteFullNonYouTubeAlternateIfPresent(track: PlayableTrack): PlayableTrack {
+  const fullAlt = (track.alternateSources ?? []).find(
+    (alt) =>
+      alt.availability === 'available' &&
+      !isYouTubePlaybackSource(alt) &&
+      alt.isPreviewStream !== true &&
+      ((alt.playbackType === 'direct-audio' && Boolean(alt.streamUrl)) ||
+        (alt.playbackType === 'official-embed' && Boolean(alt.embedUrl || alt.sourceUrl))),
+  );
+  if (!fullAlt) return track;
+
+  const fallbackAlt: TrackAlternateSource = {
+    id: track.id,
+    providerId:
+      track.musicProviderId ??
+      (track.providerId === 'internet-archive'
+        ? 'archive'
+        : track.providerId === 'placeholder'
+          ? 'mock'
+          : track.providerId),
+    providerTrackId: track.providerTrackId ?? track.id,
+    sourceUrl: track.sourceUrl,
+    streamUrl: track.streamUrl ?? null,
+    embedUrl: track.embedUrl ?? null,
+    playbackType:
+      track.playbackMethod === 'placeholder' ? 'mock-demo' : track.playbackMethod,
+    availability:
+      track.availabilityStatus === 'placeholder' ? 'mock' : track.availabilityStatus,
+    isPreviewStream: true,
+  };
+
+  return {
+    ...track,
+    id: fullAlt.id,
+    providerId:
+      fullAlt.providerId === 'archive'
+        ? 'internet-archive'
+        : fullAlt.providerId === 'mock'
+          ? 'placeholder'
+          : fullAlt.providerId,
+    musicProviderId: fullAlt.providerId,
+    providerTrackId: fullAlt.providerTrackId,
+    playbackMethod:
+      fullAlt.playbackType === 'direct-audio'
+        ? 'direct-audio'
+        : fullAlt.playbackType === 'official-embed'
+          ? 'official-embed'
+          : 'external-link',
+    sourceUrl: fullAlt.sourceUrl,
+    streamUrl: fullAlt.streamUrl ?? null,
+    embedUrl: fullAlt.embedUrl ?? null,
+    isPreviewOnly: false,
+    alternateSources: [
+      ...(track.alternateSources ?? []).filter((a) => a.id !== fullAlt.id),
+      fallbackAlt,
+    ],
+  };
+}
+
+/**
+ * Only upgrades a 30s preview stream if a verified full-length NON-YouTube source exists.
+ * Never replaces working direct-audio playback with YouTube.
+ */
+async function resolveFullNonYouTubeTrack(track: PlayableTrack): Promise<PlayableTrack> {
+  if (!isTrackPreviewOnly(track)) {
+    return track;
+  }
+
+  const fromExisting = promoteFullNonYouTubeAlternateIfPresent(track);
+  if (!isTrackPreviewOnly(fromExisting)) {
+    return fromExisting;
+  }
+
+  if (typeof window === 'undefined') {
+    return track;
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    const fullUnified = await musicApiClient
+      .resolveFullSource({
+        title: track.title,
+        artist: track.artist,
+        durationSec: track.durationSec > 0 ? track.durationSec : undefined,
+        mode: 'non-youtube',
+        fullLengthOnly: true,
+        signal: controller.signal,
+      })
+      .finally(() => clearTimeout(timer));
+
+    if (
+      !fullUnified ||
+      isYouTubePlaybackSource(fullUnified) ||
+      isPreviewPlaybackSource(fullUnified)
+    ) {
+      return track;
+    }
+
+    return (
+      mapUnifiedFallbackToPlayableTrack(fullUnified, track, {
+        includeBaseAsAlternate: true,
+      }) ?? track
+    );
+  } catch {
+    return track;
+  }
+}
+
+async function resolveNonYouTubeFallbackTrack(
+  track: PlayableTrack,
+  excludeProviders: readonly string[],
+): Promise<PlayableTrack | null> {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3200);
+    const resolved = await musicApiClient
+      .resolveFullSource({
+        title: track.title,
+        artist: track.artist,
+        durationSec: track.durationSec > 0 ? track.durationSec : undefined,
+        mode: 'non-youtube',
+        excludeProviders,
+        signal: controller.signal,
+      })
+      .finally(() => clearTimeout(timer));
+
+    if (!resolved || isYouTubePlaybackSource(resolved)) {
+      return null;
+    }
+
+    return mapUnifiedFallbackToPlayableTrack(resolved, track, {
+      includeBaseAsAlternate: true,
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function resolveFinalYouTubeFallbackTrack(
+  track: PlayableTrack,
+): Promise<PlayableTrack | null> {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    const resolved = await musicApiClient
+      .resolveFullSource({
+        title: track.title,
+        artist: track.artist,
+        durationSec: track.durationSec > 0 ? track.durationSec : undefined,
+        mode: 'youtube-fallback',
+        signal: controller.signal,
+      })
+      .finally(() => clearTimeout(timer));
+
+    if (!resolved) return null;
+    return mapUnifiedFallbackToPlayableTrack(resolved, track, {
+      includeBaseAsAlternate: false,
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function verifyDirectAudioSourcePlayability(
+  track: PlayableTrack,
+): Promise<{ playable: boolean; reason?: string }> {
+  if (
+    typeof window === 'undefined' ||
+    track.playbackMethod !== 'direct-audio' ||
+    !track.streamUrl
+  ) {
+    return { playable: true };
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2200);
+    return await musicApiClient
+      .verifyAudioSource({
+        url: track.streamUrl,
+        providerId: track.musicProviderId ?? track.providerId,
+        signal: controller.signal,
+      })
+      .finally(() => clearTimeout(timer));
+  } catch {
+    return { playable: true };
+  }
+}
+
 const controllerInstance: PlaybackControllerInstance = createPlaybackController({
   initialQueue: [],
-  resolveFullTrack: resolveFullLengthTrack,
+  resolveFullTrack: resolveFullNonYouTubeTrack,
+  resolveNonYouTubeTrack: resolveNonYouTubeFallbackTrack,
+  resolveYouTubeFallback: resolveFinalYouTubeFallbackTrack,
+  verifyPlayableSource: verifyDirectAudioSourcePlayability,
 });
 
 // Synchronize persisted Web Audio equalizer settings immediately and on updates
@@ -98,156 +398,7 @@ const initialSnap = controllerInstance.manager.getSnapshot();
 let lastSessionSyncAt = 0;
 let lastSyncedTrackId: string | null = null;
 let lastSyncedPlaying = false;
-
-function isTrackPreviewOnly(track: PlayableTrack): boolean {
-  return (
-    track.isPreviewOnly === true ||
-    (track.providerId === 'itunes' && track.playbackMethod === 'direct-audio')
-  );
-}
-
-function promoteFullAlternateIfPresent(track: PlayableTrack): PlayableTrack {
-  const fullAlt = (track.alternateSources ?? []).find(
-    (alt) =>
-      alt.availability === 'available' &&
-      alt.isPreviewStream !== true &&
-      !(alt.providerId === 'itunes' && alt.playbackType === 'direct-audio') &&
-      ((alt.playbackType === 'direct-audio' && Boolean(alt.streamUrl)) ||
-        (alt.playbackType === 'official-embed' && Boolean(alt.embedUrl || alt.sourceUrl))),
-  );
-  if (!fullAlt) return track;
-
-  const fallbackAlt: TrackAlternateSource = {
-    id: track.id,
-    providerId: track.musicProviderId ?? (track.providerId === 'internet-archive' ? 'archive' : track.providerId === 'placeholder' ? 'mock' : track.providerId),
-    providerTrackId: track.providerTrackId ?? track.id,
-    sourceUrl: track.sourceUrl,
-    streamUrl: track.streamUrl ?? null,
-    embedUrl: track.embedUrl ?? null,
-    playbackType: track.playbackMethod === 'placeholder' ? 'mock-demo' : track.playbackMethod,
-    availability: track.availabilityStatus === 'placeholder' ? 'mock' : track.availabilityStatus,
-    isPreviewStream: true,
-  };
-
-  return {
-    ...track,
-    id: fullAlt.id,
-    providerId:
-      fullAlt.providerId === 'archive'
-        ? 'internet-archive'
-        : fullAlt.providerId === 'mock'
-          ? 'placeholder'
-          : fullAlt.providerId,
-    musicProviderId: fullAlt.providerId,
-    providerTrackId: fullAlt.providerTrackId,
-    playbackMethod:
-      fullAlt.playbackType === 'direct-audio'
-        ? 'direct-audio'
-        : fullAlt.playbackType === 'official-embed'
-          ? 'official-embed'
-          : 'external-link',
-    sourceUrl: fullAlt.sourceUrl,
-    streamUrl: fullAlt.streamUrl ?? null,
-    embedUrl: fullAlt.embedUrl ?? null,
-    isPreviewOnly: false,
-    alternateSources: [
-      ...(track.alternateSources ?? []).filter((a) => a.id !== fullAlt.id),
-      fallbackAlt,
-    ],
-  };
-}
-
-async function resolveFullLengthTrack(track: PlayableTrack): Promise<PlayableTrack> {
-  if (!isTrackPreviewOnly(track)) {
-    return track;
-  }
-
-  const fromExisting = promoteFullAlternateIfPresent(track);
-  if (!isTrackPreviewOnly(fromExisting)) {
-    return fromExisting;
-  }
-
-  if (typeof window === 'undefined') {
-    return track;
-  }
-
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2800);
-    const fullUnified = await musicApiClient
-      .resolveFullSource({
-        title: track.title,
-        artist: track.artist,
-        durationSec: track.durationSec > 0 ? track.durationSec : undefined,
-        signal: controller.signal,
-      })
-      .finally(() => clearTimeout(timer));
-
-    if (!fullUnified || isPreviewPlaybackSource(fullUnified)) {
-      return track;
-    }
-
-    const previewFallback: TrackAlternateSource = {
-      id: track.id,
-      providerId: track.musicProviderId ?? 'itunes',
-      providerTrackId: track.providerTrackId ?? track.id,
-      sourceUrl: track.sourceUrl,
-      streamUrl: track.streamUrl ?? null,
-      embedUrl: track.embedUrl ?? null,
-      playbackType: track.playbackMethod === 'placeholder' ? 'mock-demo' : track.playbackMethod,
-      availability: track.availabilityStatus === 'placeholder' ? 'mock' : track.availabilityStatus,
-      isPreviewStream: true,
-    };
-
-    const existingAlts = track.alternateSources ?? [];
-    const nextAlts = [
-      ...existingAlts.filter((a) => a.id !== fullUnified.id && a.id !== previewFallback.id),
-      previewFallback,
-    ];
-
-    const fullEmbed =
-      typeof fullUnified.metadata.embedUrl === 'string'
-        ? fullUnified.metadata.embedUrl
-        : null;
-    const fullStream =
-      typeof fullUnified.metadata.audioStreamUrl === 'string'
-        ? fullUnified.metadata.audioStreamUrl
-        : typeof fullUnified.metadata.directAudioUrl === 'string'
-          ? fullUnified.metadata.directAudioUrl
-          : null;
-
-    if (!fullEmbed && !fullStream) {
-      return track;
-    }
-
-    return {
-      ...track,
-      id: fullUnified.id,
-      providerId:
-        fullUnified.providerId === 'archive'
-          ? 'internet-archive'
-          : fullUnified.providerId === 'mock'
-            ? 'placeholder'
-            : fullUnified.providerId,
-      musicProviderId: fullUnified.providerId,
-      providerTrackId: fullUnified.providerTrackId,
-      playbackMethod: fullUnified.playbackType === 'direct-audio' ? 'direct-audio' : 'official-embed',
-      sourceUrl: fullUnified.sourceUrl ?? track.sourceUrl,
-      streamUrl: fullStream,
-      embedUrl: fullEmbed,
-      durationSec: track.durationSec > 0 ? track.durationSec : fullUnified.duration ?? 0,
-      isPreviewOnly: false,
-      alternateSources: [
-        ...nextAlts,
-        ...(fullUnified.alternateSources ?? []).filter(
-          (a) => a.id !== fullUnified.id && a.id !== unifiedTrackToAlternateSource(fullUnified).id,
-        ),
-      ],
-    };
-  } catch {
-    return track;
-  }
-}
+let lastAutoOpenedYouTubeKey: string | null = null;
 
 export const usePlayerStore = create<PlayerState>((set, get) => {
   controllerInstance.manager.subscribe((snap) => {
@@ -258,6 +409,18 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       durationSec: snap.durationSec,
       status: snap.status,
     });
+
+    // When playback falls back to YouTube, automatically show the embedded YouTube player
+    // inside the ExpandedPlayer stage instead of displaying an unprompted floating window.
+    if (snap.activeEmbed?.providerId === 'youtube') {
+      const ytKey = `${snap.currentTrack?.id ?? ''}:${snap.activeEmbed.videoId ?? ''}`;
+      if (ytKey !== lastAutoOpenedYouTubeKey) {
+        lastAutoOpenedYouTubeKey = ytKey;
+        useNavigationStore.getState().setExpandedPlayerOpen(true);
+      }
+    } else {
+      lastAutoOpenedYouTubeKey = null;
+    }
 
     // Record discovered non-placeholder tracks for smart recommendations & smart playlists
     if (snap.currentTrack && snap.currentTrack.providerId !== 'placeholder') {

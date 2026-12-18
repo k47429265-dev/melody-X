@@ -810,17 +810,18 @@ function areTrackRecordsSameRecording(a, b, options) {
 function isPreviewPlaybackSource(source) {
   if (source.isPreviewStream === true) return true;
   if (source.metadata?.isPreviewStream === true) return true;
-  if (source.providerId === "itunes" && source.playbackType === "direct-audio") {
-    return true;
-  }
   if (source.rights?.licenseName && /\b30s\b|\b30-second\b|\bpreview\b/i.test(source.rights.licenseName)) {
     return true;
   }
   return false;
 }
+function isYouTubePlaybackSource(source) {
+  return (source.providerId ?? "").toLowerCase() === "youtube";
+}
 function scorePlaybackSourcePriority(source) {
   let score = 0;
   const isPreview = isPreviewPlaybackSource(source);
+  const isYouTube = isYouTubePlaybackSource(source);
   if (source.availability === "available") {
     score += 50;
   } else if (source.availability === "mock") {
@@ -830,10 +831,10 @@ function scorePlaybackSourcePriority(source) {
   }
   switch (source.playbackType) {
     case "direct-audio":
-      score += isPreview ? 55 : 100;
+      score += isPreview ? 45 : 140;
       break;
     case "official-embed":
-      score += 85;
+      score += isYouTube ? 90 : 115;
       break;
     case "external-link":
       score += 30;
@@ -849,6 +850,57 @@ function scorePlaybackSourcePriority(source) {
   if (source.duration && source.duration > 0) score += 4;
   if (normalizeAlbumForIdentity(source.album)) score += 3;
   return score;
+}
+function validateTrackIdentityMatch(target, candidate, options) {
+  const isrcA = extractNormalizedIsrc(target.isrc ?? target.metadata);
+  const isrcB = extractNormalizedIsrc(candidate.isrc ?? candidate.metadata);
+  if (isrcA && isrcB) {
+    return isrcA === isrcB ? { matches: true, reason: "Matched exact ISRC." } : { matches: false, reason: "ISRC mismatch." };
+  }
+  const targetTitle = normalizeTitleForIdentity(target.title);
+  const candTitle = normalizeTitleForIdentity(candidate.title);
+  if (!targetTitle || !candTitle) {
+    return { matches: false, reason: "Missing normalized track title." };
+  }
+  const titlesEquivalent = targetTitle === candTitle || candTitle.length >= 4 && targetTitle.length >= 4 && (candTitle.includes(targetTitle) || targetTitle.includes(candTitle));
+  if (!titlesEquivalent) {
+    return { matches: false, reason: "Track title does not match target song." };
+  }
+  const targetVariant = extractRecordingVariantSignature({
+    title: target.title,
+    album: target.album,
+    metadata: target.metadata
+  });
+  const candVariant = extractRecordingVariantSignature({
+    title: candidate.title,
+    album: candidate.album,
+    metadata: candidate.metadata
+  });
+  if (targetVariant !== candVariant) {
+    return { matches: false, reason: `Recording variant mismatch (${targetVariant} vs ${candVariant}).` };
+  }
+  const targetArtist = normalizeArtistForIdentity(target.artist);
+  const candArtist = normalizeArtistForIdentity(candidate.artist);
+  const hasUnknownArtist = !targetArtist.primary || !candArtist.primary || targetArtist.primary === "unknown artist" || candArtist.primary === "unknown artist";
+  if (hasUnknownArtist) {
+    return { matches: false, reason: "Artist identity cannot be verified." };
+  }
+  const artistsMatch = targetArtist.full === candArtist.full || targetArtist.primary === candArtist.primary || candArtist.tokens.some((t) => t.length > 1 && targetArtist.tokens.includes(t));
+  if (!artistsMatch) {
+    return { matches: false, reason: "Artist does not match target track." };
+  }
+  const durA = extractDurationSec(target);
+  const durB = extractDurationSec(candidate);
+  const maxDiff = options?.maxDurationDiffSec ?? 15;
+  if (durA !== null && durB !== null) {
+    if (Math.abs(durA - durB) > maxDiff) {
+      return {
+        matches: false,
+        reason: `Duration differs by ${Math.abs(durA - durB)}s (tolerance ${maxDiff}s).`
+      };
+    }
+  }
+  return { matches: true, reason: "Title, artist, variant, and duration verified." };
 }
 function pickBestTitle(a, b) {
   const cleanA = cleanDisplayTitle(a);
@@ -1348,7 +1400,6 @@ var DIRECT_AUDIO_HOST_ALLOWLIST = {
   audius: ["audius.co"],
   wikimedia: ["upload.wikimedia.org", "wikimedia.org"],
   ccmixter: ["ccmixter.org", "dig.ccmixter.org"],
-  itunes: ["audio-ssl.itunes.apple.com", "itunes.apple.com"],
   openverse: [
     "jamendo.com",
     "upload.wikimedia.org",
@@ -1413,280 +1464,35 @@ function buildOfficialYouTubeEmbedUrl(videoId) {
   if (!YOUTUBE_VIDEO_ID_PATTERN.test(videoId)) return null;
   return `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?enablejsapi=1&rel=0&modestbranding=1`;
 }
-
-// src/services/music/providers/itunes/ITunesProvider.ts
-var ITUNES_SEARCH_URL = "https://itunes.apple.com/search";
-var ITUNES_LOOKUP_URL = "https://itunes.apple.com/lookup";
-function upgradeITunesArtwork(url) {
-  if (!url) return null;
-  const trimmed = url.trim();
-  if (!trimmed) return null;
-  return trimmed.replace(/\/(?:30|60|100)x(?:30|60|100)bb(?=\.[a-z]+$)/i, "/600x600bb").replace(/^http:\/\//i, "https://");
+function buildOfficialSoundCloudEmbedUrl(sourceUrl, embedUrl) {
+  const candidate = sourceUrl ?? embedUrl;
+  const parsed = parseSafeHttpUrl(candidate);
+  if (!parsed) return null;
+  if (parsed.hostname.toLowerCase() === "w.soundcloud.com") {
+    const innerUrl = parsed.searchParams.get("url");
+    const innerParsed = parseSafeHttpUrl(innerUrl);
+    if (!innerParsed || !isAllowedHostSuffix(innerParsed.hostname, ["soundcloud.com"])) {
+      return null;
+    }
+    return `https://w.soundcloud.com/player/?url=${encodeURIComponent(innerParsed.toString())}&auto_play=true&visual=true&show_teaser=false`;
+  }
+  if (isAllowedHostSuffix(parsed.hostname, ["soundcloud.com"])) {
+    parsed.protocol = "https:";
+    return `https://w.soundcloud.com/player/?url=${encodeURIComponent(parsed.toString())}&auto_play=true&visual=true&show_teaser=false`;
+  }
+  return null;
 }
-var ITunesProvider = class {
-  constructor(options = {}) {
-    this.id = "itunes";
-    this.country = options.country?.trim().toUpperCase() || "US";
-    this.enabled = options.enabled ?? true;
-    this.fetchFn = options.fetchFn ?? fetch;
+function buildOfficialArchiveEmbedUrl(identifierOrUrl) {
+  const parsed = parseSafeHttpUrl(identifierOrUrl);
+  if (parsed) {
+    if (!isAllowedHostSuffix(parsed.hostname, ["archive.org"])) return null;
+    parsed.protocol = "https:";
+    return parsed.toString();
   }
-  getCapabilities() {
-    return {
-      searchTracks: true,
-      searchAlbums: true,
-      searchArtists: true,
-      getTrack: true,
-      getAlbum: true,
-      getArtist: true,
-      pagination: false,
-      directAudioMetadata: true,
-      officialEmbed: false
-    };
-  }
-  getProviderInfo() {
-    return {
-      id: this.id,
-      displayName: "Apple Previews",
-      description: "Commercial & indie music catalog with high-resolution artwork and official 30-second AAC audio previews via the public iTunes Search API (no API key required).",
-      officialDocsUrl: "https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/",
-      integrationStatus: "configured-and-tested",
-      lifecycleStatus: "configured",
-      licensingSummary: "Official 30-second M4A/AAC stream previews authorized strictly for playback preview via Apple CDN.",
-      attributionPolicy: "Includes track, album, artist metadata and canonical Apple store link.",
-      rateLimitSummary: "Public iTunes Search API (~20 requests/min guidance per IP).",
-      enabled: this.enabled,
-      configured: true,
-      requiresCredentials: false,
-      requiredEnvVars: [],
-      optionalEnvVars: [],
-      limitations: [
-        "Direct audio playback streams official 30-second promotional previews hosted by Apple.",
-        "iTunes Search API does not support cursor/page offsets directly.",
-        "Offline downloading is disabled under promotional preview terms."
-      ],
-      isMock: false,
-      capabilities: this.getCapabilities()
-    };
-  }
-  async searchTracks(params) {
-    if (params.page > 1) {
-      return { supported: true, items: [], hasMore: false };
-    }
-    const data = await this.request(
-      ITUNES_SEARCH_URL,
-      {
-        term: params.query,
-        media: "music",
-        entity: "song",
-        country: this.country,
-        limit: String(Math.min(Math.max(params.limit, 25), 25))
-      },
-      params.signal
-    );
-    const items = (data.results ?? []).filter((raw) => Boolean(raw.trackId) && (raw.wrapperType === "track" || raw.kind === "song")).map((raw) => this.mapTrack(raw));
-    return {
-      supported: true,
-      items,
-      total: items.length,
-      hasMore: false
-    };
-  }
-  async searchAlbums(params) {
-    if (params.page > 1) {
-      return { supported: true, items: [], hasMore: false };
-    }
-    const data = await this.request(
-      ITUNES_SEARCH_URL,
-      {
-        term: params.query,
-        media: "music",
-        entity: "album",
-        country: this.country,
-        limit: String(Math.min(Math.max(params.limit, 25), 25))
-      },
-      params.signal
-    );
-    const items = (data.results ?? []).filter((raw) => Boolean(raw.collectionId) && raw.wrapperType === "collection").map((raw) => this.mapAlbum(raw, []));
-    return {
-      supported: true,
-      items,
-      total: items.length,
-      hasMore: false
-    };
-  }
-  async searchArtists(params) {
-    if (params.page > 1) {
-      return { supported: true, items: [], hasMore: false };
-    }
-    const data = await this.request(
-      ITUNES_SEARCH_URL,
-      {
-        term: params.query,
-        media: "music",
-        entity: "musicArtist",
-        country: this.country,
-        limit: String(Math.min(Math.max(1, params.limit), 25))
-      },
-      params.signal
-    );
-    const items = (data.results ?? []).filter((raw) => Boolean(raw.artistId) && raw.wrapperType === "artist").map((raw) => this.mapArtist(raw, []));
-    return {
-      supported: true,
-      items,
-      total: items.length,
-      hasMore: false
-    };
-  }
-  async getTrack(providerTrackId, signal) {
-    const cleanId = providerTrackId.trim();
-    if (!cleanId) return { supported: true, item: null };
-    const data = await this.request(
-      ITUNES_LOOKUP_URL,
-      { id: cleanId, entity: "song", country: this.country },
-      signal
-    );
-    const hit = (data.results ?? []).find(
-      (r) => Boolean(r.trackId) && (r.wrapperType === "track" || r.kind === "song")
-    );
-    return {
-      supported: true,
-      item: hit ? this.mapTrack(hit) : null
-    };
-  }
-  async getAlbum(providerAlbumId, signal) {
-    const cleanId = providerAlbumId.trim();
-    if (!cleanId) return { supported: true, item: null };
-    const data = await this.request(
-      ITUNES_LOOKUP_URL,
-      { id: cleanId, entity: "song", country: this.country },
-      signal
-    );
-    const results = data.results ?? [];
-    const collection = results.find((r) => r.wrapperType === "collection" && r.collectionId);
-    if (!collection) return { supported: true, item: null };
-    const tracks = results.filter((r) => Boolean(r.trackId) && (r.wrapperType === "track" || r.kind === "song")).map((r) => this.mapTrack(r));
-    return {
-      supported: true,
-      item: this.mapAlbum(collection, tracks)
-    };
-  }
-  async getArtist(providerArtistId, signal) {
-    const cleanId = providerArtistId.trim();
-    if (!cleanId) return { supported: true, item: null };
-    const data = await this.request(
-      ITUNES_LOOKUP_URL,
-      { id: cleanId, entity: "album", country: this.country },
-      signal
-    );
-    const results = data.results ?? [];
-    const artist = results.find((r) => r.wrapperType === "artist" && r.artistId);
-    if (!artist) return { supported: true, item: null };
-    const albums = results.filter((r) => r.wrapperType === "collection" && r.collectionId).map((r) => this.mapAlbum(r, []));
-    return {
-      supported: true,
-      item: this.mapArtist(artist, albums)
-    };
-  }
-  async request(endpoint, queryParams, signal) {
-    const url = new URL(endpoint);
-    for (const [key, value] of Object.entries(queryParams)) {
-      if (value) url.searchParams.set(key, value);
-    }
-    const response = await this.fetchFn(url.toString(), {
-      method: "GET",
-      headers: {
-        Accept: "application/json",
-        "User-Agent": "UnifiedMusic/1.1 (Music Discovery)"
-      },
-      signal
-    });
-    if (!response.ok) {
-      throw classifyHttpStatus(
-        response.status,
-        this.id,
-        "Apple Previews",
-        response.headers.get("Retry-After")
-      );
-    }
-    const payload = await response.json();
-    if (!payload || typeof payload !== "object" || !Array.isArray(payload.results)) {
-      throw new MusicEngineError({
-        code: "MALFORMED_RESPONSE",
-        message: "Apple Previews returned an unexpected response payload.",
-        providerId: this.id
-      });
-    }
-    return payload;
-  }
-  mapTrack(raw) {
-    const title = cleanText(raw.trackName, "Untitled Track");
-    const artist = cleanText(raw.artistName, "Unknown Artist");
-    const previewUrl = validateAuthorizedDirectAudioUrl(raw.previewUrl, "itunes");
-    const sourceUrl = raw.trackViewUrl?.trim() || raw.collectionViewUrl?.trim() || null;
-    const durationSec = typeof raw.trackTimeMillis === "number" && Number.isFinite(raw.trackTimeMillis) && raw.trackTimeMillis > 0 ? Math.max(1, Math.round(raw.trackTimeMillis / 1e3)) : null;
-    const rights = buildProviderRestrictedRights({
-      providerName: "Apple Previews",
-      playbackPermission: previewUrl ? "direct-stream-allowed" : "external-link-only",
-      licenseName: "Apple iTunes Preview (30s Official Preview)",
-      licenseUrl: "https://www.apple.com/legal/internet-services/itunes/",
-      attributionText: `"${title}" by ${artist}`,
-      notice: "30-second promotional preview streamed from official Apple servers. Offline downloading is prohibited."
-    });
-    return normalizeTrack({
-      providerId: this.id,
-      providerTrackId: String(raw.trackId ?? ""),
-      title,
-      artist,
-      artistId: raw.artistId ? String(raw.artistId) : null,
-      album: raw.collectionName ? cleanText(raw.collectionName) : null,
-      albumId: raw.collectionId ? String(raw.collectionId) : null,
-      artworkUrl: upgradeITunesArtwork(raw.artworkUrl100 ?? raw.artworkUrl60),
-      duration: durationSec,
-      releaseDate: raw.releaseDate ? raw.releaseDate.slice(0, 10) : null,
-      genre: raw.primaryGenreName ? cleanText(raw.primaryGenreName) : null,
-      sourceUrl,
-      playbackType: previewUrl ? "direct-audio" : sourceUrl ? "external-link" : "unsupported",
-      availability: previewUrl || sourceUrl ? "available" : "unavailable",
-      explicit: raw.trackExplicitness === "explicit",
-      rights,
-      metadata: {
-        directAudioUrl: previewUrl,
-        audioStreamUrl: previewUrl,
-        isPreviewStream: true,
-        previewDurationSec: previewUrl ? 30 : null
-      }
-    });
-  }
-  mapAlbum(raw, tracks) {
-    return normalizeAlbum({
-      providerId: this.id,
-      providerAlbumId: String(raw.collectionId ?? ""),
-      title: cleanText(raw.collectionName, "Untitled Album"),
-      artist: cleanText(raw.artistName, "Unknown Artist"),
-      artistId: raw.artistId ? String(raw.artistId) : null,
-      artworkUrl: upgradeITunesArtwork(raw.artworkUrl100 ?? raw.artworkUrl60),
-      releaseDate: raw.releaseDate ? raw.releaseDate.slice(0, 10) : null,
-      trackCount: raw.trackCount ?? (tracks.length > 0 ? tracks.length : null),
-      tracks,
-      sourceUrl: raw.collectionViewUrl ?? null,
-      metadata: {
-        genre: raw.primaryGenreName ?? null
-      }
-    });
-  }
-  mapArtist(raw, albums) {
-    return normalizeArtist({
-      providerId: this.id,
-      providerArtistId: String(raw.artistId ?? ""),
-      name: cleanText(raw.artistName, "Unknown Artist"),
-      artworkUrl: albums[0]?.artworkUrl ?? null,
-      biography: null,
-      genres: raw.primaryGenreName ? [cleanText(raw.primaryGenreName)] : [],
-      albums,
-      sourceUrl: raw.artistLinkUrl ?? raw.artistViewUrl ?? null
-    });
-  }
-};
+  const cleanId = identifierOrUrl.replace(/^archive:track:/, "").trim();
+  if (!/^[a-zA-Z0-9._-]+$/.test(cleanId)) return null;
+  return `https://archive.org/embed/${encodeURIComponent(cleanId)}`;
+}
 
 // src/services/music/providers/youtube/YouTubePublicDiscovery.ts
 var YOUTUBE_RESULTS_URL = "https://www.youtube.com/results";
@@ -1989,8 +1795,6 @@ var YOUTUBE_MUSIC_FEEDS = [
     bucket: "charts"
   }
 ];
-var APPLE_MUSIC_RSS_URL = "https://rss.marketingtools.apple.com/api/v2/us/music/most-played/25/songs.json";
-var ITUNES_ENRICH_SEARCH_URL = "https://itunes.apple.com/search";
 var VIDEO_NOISE_SUFFIXES = /\s*[\(\[]\s*(?:official\s+)?(?:music\s+)?(?:video|audio|lyric\s+video|lyrics|visualizer|performance\s+video|hd|hq|4k)\s*[\)\]]/gi;
 function decodeXmlEntities(raw) {
   return stripHtmlToPlainText(
@@ -2164,28 +1968,6 @@ function parseSpotifyPublicCharts(payload) {
   }
   return { tracks, albums, artists, chartDate };
 }
-function parseAppleRssSongs(payload) {
-  const results = payload.feed?.results ?? [];
-  return results.filter((item) => Boolean(item.id && item.name && item.artistName)).map(
-    (item, idx) => normalizeTrack({
-      providerId: "itunes",
-      providerTrackId: String(item.id),
-      title: cleanText(item.name, "Trending Song"),
-      artist: cleanText(item.artistName, "Artist"),
-      artworkUrl: upgradeITunesArtwork(item.artworkUrl100),
-      releaseDate: item.releaseDate ?? null,
-      genre: item.genres?.[0]?.name ?? "Pop",
-      sourceUrl: sanitizeExternalUrl(item.url),
-      playbackType: "external-link",
-      availability: "available",
-      explicit: item.contentAdvisoryRating === "Explicit",
-      metadata: {
-        chartRank: idx + 1,
-        chartRefs: ["apple-music"]
-      }
-    })
-  );
-}
 function mergeChartMetadata(target, reference) {
   const existingRefs = Array.isArray(target.metadata.chartRefs) ? target.metadata.chartRefs : [];
   const incomingRefs = Array.isArray(reference.metadata.chartRefs) ? reference.metadata.chartRefs : [];
@@ -2203,24 +1985,13 @@ function mergeChartMetadata(target, reference) {
     }
   };
 }
-function doesITunesMatchTrack(candidate, target) {
-  const candTitle = normalizeTitleForIdentity(candidate.trackName);
-  const targetTitle = normalizeTitleForIdentity(target.title);
-  if (!candTitle || !targetTitle) return false;
-  if (candTitle !== targetTitle && !candTitle.includes(targetTitle) && !targetTitle.includes(candTitle)) {
-    return false;
-  }
-  const candArtist = normalizeArtistForIdentity(candidate.artistName);
-  const targetArtist = normalizeArtistForIdentity(target.artist);
-  if (!candArtist.primary || !targetArtist.primary) return false;
-  return candArtist.primary === targetArtist.primary || candArtist.tokens.some((tok) => targetArtist.tokens.includes(tok));
-}
 var LatestSongsReferenceService = class {
   constructor(options = {}) {
     this.cachedResponse = null;
     this.inflight = null;
     this.fetchFn = options.fetchFn ?? fetch;
     this.cacheTtlMs = options.cacheTtlMs ?? 15 * 6e4;
+    this.resolveNonYouTubeTrack = options.resolveNonYouTubeTrack;
   }
   clearCache() {
     this.cachedResponse = null;
@@ -2288,20 +2059,8 @@ var LatestSongsReferenceService = class {
         tracks: parseYouTubeMusicAtomFeed(xml, feed.bucket, feed.label)
       };
     });
-    const applePromise = (async () => {
-      const res = await this.fetchWithTimeout(
-        APPLE_MUSIC_RSS_URL,
-        "application/json",
-        chartTimeoutMs,
-        signal
-      );
-      if (!res.ok) throw new Error(`Apple RSS HTTP ${res.status}`);
-      const json = await res.json();
-      return parseAppleRssSongs(json);
-    })();
-    const [spotifySettled, appleSettled, ...ytSettled] = await Promise.allSettled([
+    const [spotifySettled, ...ytSettled] = await Promise.allSettled([
       spotifyPromise,
-      applePromise,
       ...ytPromises
     ]);
     const spotifyData = spotifySettled.status === "fulfilled" ? spotifySettled.value : { tracks: [], albums: [], artists: [], chartDate: null };
@@ -2330,22 +2089,13 @@ var LatestSongsReferenceService = class {
       trackCount: totalYtTracks,
       chartDate: ytLatestTracks[0]?.releaseDate ?? ytChartTracks[0]?.releaseDate ?? null
     });
-    const appleTracks = appleSettled.status === "fulfilled" ? appleSettled.value : [];
-    referenceSources.push({
-      id: "apple-music",
-      name: "Apple Music Charts",
-      status: appleSettled.status === "fulfilled" && appleTracks.length > 0 ? "ok" : "error",
-      trackCount: appleTracks.length,
-      chartDate: appleTracks[0]?.releaseDate ?? null
-    });
     const spotifyNewEntries = spotifyData.tracks.filter(
       (t) => t.metadata.chartEntryStatus === "NEW_ENTRY" || t.releaseDate && t.releaseDate >= "2026-01-01"
     );
     const rawLatest = [...ytLatestTracks, ...spotifyNewEntries.slice(0, 10)];
     const rawGlobalCharts = [
       ...spotifyData.tracks.slice(0, 30),
-      ...ytChartTracks,
-      ...appleTracks.slice(0, 20)
+      ...ytChartTracks
     ];
     const dedupedLatest = deduplicateTracks(rawLatest).items.slice(0, 20);
     const dedupedCharts = deduplicateTracks(rawGlobalCharts).items.slice(0, 25);
@@ -2365,8 +2115,8 @@ var LatestSongsReferenceService = class {
     const needsLookupIndices = [];
     for (let i = 0; i < tracks.length && needsLookupIndices.length < maxLookups; i += 1) {
       const t = tracks[i];
-      const isFullDirect = t.playbackType === "direct-audio" && t.metadata?.isPreviewStream !== true && t.providerId !== "itunes";
-      if (!isFullDirect) {
+      const isNonYouTubeFull = !isYouTubePlaybackSource(t) && !isPreviewPlaybackSource(t) && (t.playbackType === "direct-audio" || t.playbackType === "official-embed");
+      if (!isNonYouTubeFull) {
         needsLookupIndices.push(i);
       }
     }
@@ -2377,128 +2127,48 @@ var LatestSongsReferenceService = class {
     await Promise.allSettled(
       needsLookupIndices.map(async (idx) => {
         const track = tracks[idx];
-        const hasFullEmbed = track.playbackType === "official-embed";
-        const [previewTrack, ytFullTrack] = await Promise.all([
-          this.lookupITunesPreviewForTrack(track, signal),
-          hasFullEmbed ? Promise.resolve(null) : findBestYouTubeEmbedForTrack({
-            title: track.title,
-            artist: track.artist,
-            durationSec: track.duration,
-            fetchFn: this.fetchFn,
-            signal
-          }).catch(() => null)
-        ]);
-        if (hasFullEmbed) {
-          if (!previewTrack) return;
-          const previewAlt = unifiedTrackToAlternateSource(previewTrack);
-          const existingAlts = track.alternateSources ?? [];
-          const dedupedAlts = [
-            ...existingAlts,
-            ...existingAlts.some((a) => a.id === previewAlt.id) ? [] : [previewAlt]
-          ];
-          updated[idx] = {
-            ...track,
-            album: track.album ?? previewTrack.album,
-            artworkUrl: track.artworkUrl ?? previewTrack.artworkUrl,
-            duration: track.duration ?? previewTrack.duration,
-            releaseDate: track.releaseDate ?? previewTrack.releaseDate,
-            genre: track.genre ?? previewTrack.genre,
-            alternateSources: dedupedAlts
-          };
+        const hasExistingYouTubeEmbed = track.providerId === "youtube" && track.playbackType === "official-embed";
+        if (this.resolveNonYouTubeTrack) {
+          const nonYtMatch = await this.resolveNonYouTubeTrack(track, signal).catch(
+            () => null
+          );
+          if (nonYtMatch && !isYouTubePlaybackSource(nonYtMatch) && !isPreviewPlaybackSource(nonYtMatch)) {
+            const alts = [...track.alternateSources ?? []];
+            if (hasExistingYouTubeEmbed || track.sourceUrl) {
+              alts.push(unifiedTrackToAlternateSource(track));
+            }
+            updated[idx] = mergeMatchingUnifiedTracksSafe(nonYtMatch, track, alts);
+            return;
+          }
+        }
+        if (hasExistingYouTubeEmbed) {
           return;
         }
-        if (ytFullTrack) {
-          const fullWithMeta = {
-            ...ytFullTrack,
-            album: previewTrack?.album ?? track.album,
-            artworkUrl: previewTrack?.artworkUrl ?? track.artworkUrl ?? ytFullTrack.artworkUrl,
-            duration: ytFullTrack.duration ?? previewTrack?.duration ?? track.duration,
-            releaseDate: previewTrack?.releaseDate ?? track.releaseDate,
-            genre: previewTrack?.genre ?? track.genre
-          };
+        const ytFallbackTrack = await findBestYouTubeEmbedForTrack({
+          title: track.title,
+          artist: track.artist,
+          durationSec: track.duration,
+          fetchFn: this.fetchFn,
+          signal
+        }).catch(() => null);
+        if (ytFallbackTrack) {
           const alts = [...track.alternateSources ?? []];
-          if (previewTrack) {
-            alts.push(unifiedTrackToAlternateSource(previewTrack));
-          }
           if (track.sourceUrl) {
             alts.push(unifiedTrackToAlternateSource(track));
           }
-          updated[idx] = mergeMatchingUnifiedTracksSafe(fullWithMeta, track, alts);
-          return;
-        }
-        if (previewTrack && (areTrackRecordsSameRecording(previewTrack, track) || track.providerId === "mock" || track.providerId === "itunes")) {
-          updated[idx] = mergeMatchingUnifiedTracksSafe(
-            previewTrack,
-            track,
-            track.alternateSources ?? []
-          );
+          const ytWithMeta = {
+            ...ytFallbackTrack,
+            album: track.album ?? ytFallbackTrack.album,
+            artworkUrl: track.artworkUrl ?? ytFallbackTrack.artworkUrl,
+            duration: ytFallbackTrack.duration ?? track.duration,
+            releaseDate: track.releaseDate ?? ytFallbackTrack.releaseDate,
+            genre: track.genre ?? ytFallbackTrack.genre
+          };
+          updated[idx] = mergeMatchingUnifiedTracksSafe(ytWithMeta, track, alts);
         }
       })
     );
     return updated;
-  }
-  async lookupITunesPreviewForTrack(track, signal) {
-    try {
-      const url = new URL(ITUNES_ENRICH_SEARCH_URL);
-      const queryArtist = normalizeArtistForIdentity(track.artist).primary || track.artist;
-      const queryTitle = cleanDisplayTitle(track.title);
-      url.searchParams.set("term", `${queryArtist} ${queryTitle}`);
-      url.searchParams.set("media", "music");
-      url.searchParams.set("entity", "song");
-      url.searchParams.set("country", "US");
-      url.searchParams.set("limit", "3");
-      const isServerless = typeof process !== "undefined" && Boolean(process.env?.VERCEL || process.env?.AWS_LAMBDA_FUNCTION_NAME);
-      const lookupTimeoutMs = isServerless ? 2500 : 3500;
-      const response = await this.fetchWithTimeout(
-        url.toString(),
-        "application/json",
-        lookupTimeoutMs,
-        signal
-      );
-      if (!response.ok) return null;
-      const data = await response.json();
-      const hit = (data.results ?? []).find(
-        (item) => Boolean(item.trackId) && validateAuthorizedDirectAudioUrl(item.previewUrl, "itunes") !== null && doesITunesMatchTrack(item, track)
-      );
-      if (!hit) return null;
-      const previewUrl = validateAuthorizedDirectAudioUrl(hit.previewUrl, "itunes");
-      if (!previewUrl) return null;
-      const title = cleanDisplayTitle(hit.trackName || track.title);
-      const artist = cleanText(hit.artistName, track.artist);
-      const durationSec = typeof hit.trackTimeMillis === "number" && hit.trackTimeMillis > 0 ? Math.max(1, Math.round(hit.trackTimeMillis / 1e3)) : track.duration;
-      return normalizeTrack({
-        providerId: "itunes",
-        providerTrackId: String(hit.trackId),
-        title,
-        artist,
-        artistId: hit.artistId ? String(hit.artistId) : null,
-        album: hit.collectionName ? cleanText(hit.collectionName) : track.album,
-        albumId: hit.collectionId ? String(hit.collectionId) : null,
-        artworkUrl: track.artworkUrl ?? upgradeITunesArtwork(hit.artworkUrl100),
-        duration: durationSec,
-        releaseDate: hit.releaseDate ? hit.releaseDate.slice(0, 10) : track.releaseDate,
-        genre: hit.primaryGenreName ?? track.genre,
-        sourceUrl: sanitizeExternalUrl(hit.trackViewUrl) ?? track.sourceUrl,
-        playbackType: "direct-audio",
-        availability: "available",
-        explicit: track.explicit || hit.trackExplicitness === "explicit",
-        rights: buildProviderRestrictedRights({
-          providerName: "Apple Previews",
-          playbackPermission: "direct-stream-allowed",
-          licenseName: "Apple iTunes Preview (30s Official Preview)",
-          licenseUrl: "https://www.apple.com/legal/internet-services/itunes/",
-          attributionText: `"${title}" by ${artist}`
-        }),
-        metadata: {
-          directAudioUrl: previewUrl,
-          audioStreamUrl: previewUrl,
-          isPreviewStream: true,
-          previewDurationSec: 30
-        }
-      });
-    } catch {
-      return null;
-    }
   }
 };
 function mergeMatchingUnifiedTracksSafe(primaryPlayable, chartSource, alternates) {
@@ -2583,7 +2253,6 @@ function loadServerProviderSettings() {
       openverse: true,
       wikimedia: true,
       ccmixter: true,
-      itunes: true,
       radiobrowser: true,
       jamendo: true,
       youtube: true,
@@ -2960,11 +2629,11 @@ function computeTrackRelevanceScore(track, parsed, providerRank = 99) {
   if (looksLikePronunciation) {
     score -= 220;
   }
-  const isPreviewClip = track.metadata?.isPreviewStream === true || track.providerId === "itunes" && track.playbackType === "direct-audio";
+  const isPreviewClip = track.metadata?.isPreviewStream === true;
   if (track.playbackType === "direct-audio") {
-    score += isPreviewClip ? 8 : 42;
+    score += isPreviewClip ? -40 : 52;
   } else if (track.playbackType === "official-embed") {
-    score += 30;
+    score += track.providerId === "youtube" ? 14 : 34;
   }
   if (track.artworkUrl) {
     score += 14;
@@ -3216,8 +2885,10 @@ var MusicEngine = class {
         };
       }
     }
+    const nonYouTubeProviders = explicitProviders ? targetProviders : targetProviders.filter((p) => p.id !== "youtube" && p.id !== "mock");
+    const deferredYouTubeProviders = explicitProviders ? [] : targetProviders.filter((p) => p.id === "youtube");
     const executions = await Promise.all(
-      targetProviders.map(
+      nonYouTubeProviders.map(
         (provider) => this.executeProviderSearch(provider, {
           query,
           types,
@@ -3235,7 +2906,7 @@ var MusicEngine = class {
     const trackProviderRanks = /* @__PURE__ */ new Map();
     const albumProviderRanks = /* @__PURE__ */ new Map();
     const artistProviderRanks = /* @__PURE__ */ new Map();
-    for (const exec of executions) {
+    const collectExecution = (exec) => {
       providerStatuses.push(exec.status);
       exec.tracks.forEach((t, idx) => {
         const key = t.canonicalId ?? t.id;
@@ -3250,6 +2921,50 @@ var MusicEngine = class {
       allTracks.push(...exec.tracks);
       allAlbums.push(...exec.albums);
       allArtists.push(...exec.artists);
+    };
+    for (const exec of executions) {
+      collectExecution(exec);
+    }
+    if (deferredYouTubeProviders.length > 0 && !request.signal?.aborted) {
+      const parsedQuery = parseQueryForRelevance(query);
+      const hasPlayableNonYouTubeTrack = allTracks.some(
+        (t) => t.providerId !== "youtube" && t.availability === "available" && (t.playbackType === "direct-audio" || t.playbackType === "official-embed") && (!parsedQuery.shouldFilterUnrelated || computeTrackRelevanceScore(t, parsedQuery) > 0)
+      );
+      const hasNonTrackResults = !types.includes("track") && (allAlbums.length > 0 || allArtists.length > 0);
+      if (!hasPlayableNonYouTubeTrack && !hasNonTrackResults) {
+        const ytExecutions = await Promise.all(
+          deferredYouTubeProviders.map(
+            (provider) => this.executeProviderSearch(provider, {
+              query,
+              types,
+              limit,
+              page,
+              timeoutMs,
+              parentSignal: request.signal
+            })
+          )
+        );
+        for (const exec of ytExecutions) {
+          collectExecution(exec);
+        }
+      } else {
+        for (const provider of deferredYouTubeProviders) {
+          const info = provider.getProviderInfo();
+          if (!info.configured) {
+            providerStatuses.push({
+              providerId: info.id,
+              displayName: info.displayName,
+              status: "unconfigured",
+              durationMs: 0,
+              resultCount: 0,
+              hasMore: false,
+              isMock: info.isMock,
+              errorCode: "PROVIDER_NOT_CONFIGURED",
+              errorMessage: `${info.displayName} requires API credentials (${info.requiredEnvVars.join(", ")}) to search live results.`
+            });
+          }
+        }
+      }
     }
     let usedMockFallback = false;
     const hasAnyRealResults = allTracks.length > 0 || allAlbums.length > 0 || allArtists.length > 0;
@@ -7331,13 +7046,6 @@ function createMusicEngine(options = {}) {
     settings.enabledProviders.ccmixter
   );
   registry.register(
-    new ITunesProvider({
-      enabled: settings.enabledProviders.itunes,
-      fetchFn: options.fetchFn
-    }),
-    settings.enabledProviders.itunes
-  );
-  registry.register(
     new RadioBrowserProvider({
       enabled: settings.enabledProviders.radiobrowser,
       fetchFn: options.fetchFn
@@ -7383,6 +7091,240 @@ function createMusicEngine(options = {}) {
   return { engine, registry };
 }
 
+// src/services/music/core/NonYouTubeSourceResolver.ts
+var DIRECT_AUDIO_ALLOWLISTED_PROVIDERS = /* @__PURE__ */ new Set([
+  "archive",
+  "internet-archive",
+  "jamendo",
+  "audius",
+  "openverse",
+  "wikimedia",
+  "ccmixter"
+]);
+var verificationCache = /* @__PURE__ */ new Map();
+var VERIFY_CACHE_TTL_MS = 5 * 6e4;
+var VERIFY_CACHE_MAX = 250;
+function normalizeProviderForAllowlist(providerId) {
+  const lower = providerId.toLowerCase();
+  if (lower === "archive" || lower === "internet-archive") return "internet-archive";
+  if (lower === "jamendo" || lower === "audius" || lower === "openverse" || lower === "wikimedia" || lower === "ccmixter") {
+    return lower;
+  }
+  return null;
+}
+function validateProviderAudioOrEmbedUrl(params) {
+  const lowerProvider = params.providerId.toLowerCase();
+  if (params.playbackType === "direct-audio") {
+    if (lowerProvider === "radiobrowser") {
+      return validateSafePublicHttpsAudioUrl(params.streamUrl);
+    }
+    const mapped = normalizeProviderForAllowlist(lowerProvider);
+    if (!mapped) return null;
+    return validateAuthorizedDirectAudioUrl(params.streamUrl, mapped);
+  }
+  if (params.playbackType === "official-embed") {
+    if (lowerProvider === "soundcloud") {
+      return buildOfficialSoundCloudEmbedUrl(params.sourceUrl, params.embedUrl);
+    }
+    if (lowerProvider === "archive" || lowerProvider === "internet-archive") {
+      return buildOfficialArchiveEmbedUrl(params.embedUrl ?? params.sourceUrl ?? "");
+    }
+  }
+  return null;
+}
+async function verifyAudioStreamAccessible(params) {
+  const mapped = normalizeProviderForAllowlist(params.providerId);
+  const validatedUrl = params.providerId.toLowerCase() === "radiobrowser" ? validateSafePublicHttpsAudioUrl(params.url) : mapped ? validateAuthorizedDirectAudioUrl(params.url, mapped) : null;
+  if (!validatedUrl) {
+    return {
+      playable: false,
+      normalizedUrl: null,
+      reason: "Stream URL failed provider host and security validation."
+    };
+  }
+  const cacheKey = `${params.providerId.toLowerCase()}::${validatedUrl}`;
+  const cached = verificationCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.result;
+  }
+  const fetchFn = params.fetchFn ?? fetch;
+  const timeoutMs = params.timeoutMs ?? 2500;
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const signal = params.signal ? AbortSignal.any([params.signal, timeoutSignal]) : timeoutSignal;
+  const isAudioContentType = (contentType) => {
+    const lower = contentType.toLowerCase();
+    if (!lower) return true;
+    if (lower.includes("text/html") || lower.includes("application/json") || lower.includes("application/xml") || lower.includes("text/plain")) {
+      return false;
+    }
+    return lower.startsWith("audio/") || lower.includes("octet-stream") || lower.includes("ogg") || lower.includes("mp4") || lower.includes("mpeg");
+  };
+  let result;
+  try {
+    let response = await fetchFn(validatedUrl, {
+      method: "HEAD",
+      headers: {
+        "User-Agent": "MelodyX/1.0 (Stream Playability Check)"
+      },
+      redirect: "follow",
+      signal
+    });
+    if (response.status === 405 || response.status === 403 || response.status === 501) {
+      response = await fetchFn(validatedUrl, {
+        method: "GET",
+        headers: {
+          Range: "bytes=0-1",
+          "User-Agent": "MelodyX/1.0 (Stream Playability Check)"
+        },
+        redirect: "follow",
+        signal
+      });
+    }
+    const contentType = response.headers.get("content-type") ?? "";
+    if (response.ok || response.status === 206) {
+      if (!isAudioContentType(contentType)) {
+        result = {
+          playable: false,
+          normalizedUrl: validatedUrl,
+          statusCode: response.status,
+          reason: `Upstream URL returned non-audio content type (${contentType}).`
+        };
+      } else {
+        result = {
+          playable: true,
+          normalizedUrl: validatedUrl,
+          statusCode: response.status,
+          reason: "Verified accessible audio stream."
+        };
+      }
+    } else {
+      result = {
+        playable: false,
+        normalizedUrl: validatedUrl,
+        statusCode: response.status,
+        reason: `Audio source returned HTTP ${response.status}.`
+      };
+    }
+  } catch (err) {
+    result = {
+      playable: false,
+      normalizedUrl: validatedUrl,
+      reason: err instanceof Error ? `Audio accessibility check failed: ${err.message}` : "Audio accessibility check failed."
+    };
+  }
+  if (verificationCache.size >= VERIFY_CACHE_MAX) {
+    const oldest = verificationCache.keys().next().value;
+    if (oldest !== void 0) verificationCache.delete(oldest);
+  }
+  verificationCache.set(cacheKey, {
+    expiresAt: Date.now() + VERIFY_CACHE_TTL_MS,
+    result
+  });
+  return result;
+}
+async function resolveBestNonYouTubePlayableTrack(options) {
+  const cleanTitle = cleanDisplayTitle(options.title);
+  const cleanArtist = normalizeArtistForIdentity(options.artist).primary || options.artist.trim();
+  if (!cleanTitle || !cleanArtist) return null;
+  const excluded = new Set(
+    (options.excludeProviders ?? []).map((p) => p.trim().toLowerCase())
+  );
+  excluded.add("youtube");
+  excluded.add("mock");
+  const enabledNonYouTube = options.engine.getProviders().filter(
+    (p) => p.enabled && p.configured && !p.isMock && !excluded.has(p.id.toLowerCase()) && p.id !== "youtube"
+  ).map((p) => p.id);
+  if (enabledNonYouTube.length === 0) return null;
+  const searchRes = await options.engine.search({
+    query: `${cleanArtist} ${cleanTitle}`,
+    types: ["track"],
+    providers: enabledNonYouTube,
+    limit: 12,
+    page: 1,
+    sort: "relevance",
+    signal: options.signal
+  });
+  const matchingCandidates = [];
+  for (const candidate of searchRes.tracks) {
+    if (isYouTubePlaybackSource(candidate)) continue;
+    if (excluded.has(candidate.providerId.toLowerCase())) continue;
+    if (candidate.availability !== "available") continue;
+    if (candidate.playbackType !== "direct-audio" && candidate.playbackType !== "official-embed") {
+      continue;
+    }
+    if (options.preferFullLengthOnly !== false && isPreviewPlaybackSource(candidate)) {
+      continue;
+    }
+    if (typeof candidate.duration === "number" && candidate.duration > 0 && candidate.duration <= 35 && (!options.durationSec || options.durationSec >= 60)) {
+      continue;
+    }
+    const identityCheck = validateTrackIdentityMatch(
+      {
+        title: cleanTitle,
+        artist: options.artist,
+        durationSec: options.durationSec ?? null
+      },
+      candidate
+    );
+    if (!identityCheck.matches) continue;
+    matchingCandidates.push(candidate);
+  }
+  if (matchingCandidates.length === 0) return null;
+  const sorted = [...matchingCandidates].sort(
+    (a, b) => scorePlaybackSourcePriority(b) - scorePlaybackSourcePriority(a)
+  );
+  const verifiedTracks = [];
+  for (const candidate of sorted) {
+    if (options.signal?.aborted) break;
+    let hydrated = candidate;
+    let streamUrl = extractStreamUrlFromMetadata(hydrated.metadata);
+    let embedUrl = extractEmbedUrlFromMetadata(hydrated.metadata);
+    if (hydrated.playbackType === "direct-audio" && !streamUrl && DIRECT_AUDIO_ALLOWLISTED_PROVIDERS.has(hydrated.providerId)) {
+      try {
+        const detail = await options.engine.getTrack(
+          hydrated.providerId,
+          hydrated.providerTrackId,
+          options.signal
+        );
+        if (detail.supported && detail.item) {
+          hydrated = {
+            ...detail.item,
+            alternateSources: hydrated.alternateSources
+          };
+          streamUrl = extractStreamUrlFromMetadata(hydrated.metadata);
+          embedUrl = extractEmbedUrlFromMetadata(hydrated.metadata);
+        }
+      } catch {
+        continue;
+      }
+    }
+    const validUrl = validateProviderAudioOrEmbedUrl({
+      providerId: hydrated.providerId,
+      playbackType: hydrated.playbackType,
+      streamUrl,
+      embedUrl,
+      sourceUrl: hydrated.sourceUrl
+    });
+    if (!validUrl) continue;
+    if (hydrated.playbackType === "direct-audio" && options.verifyAccessibility !== false) {
+      const check = await verifyAudioStreamAccessible({
+        url: validUrl,
+        providerId: hydrated.providerId,
+        fetchFn: options.fetchFn,
+        signal: options.signal
+      });
+      if (!check.playable) continue;
+    }
+    verifiedTracks.push(hydrated);
+  }
+  if (verifiedTracks.length === 0) return null;
+  let merged = verifiedTracks[0];
+  for (let i = 1; i < verifiedTracks.length; i += 1) {
+    merged = mergeMatchingUnifiedTracks(merged, verifiedTracks[i]);
+  }
+  return merged;
+}
+
 // src/server/createApp.ts
 var APP_VERSION = "1.0.0";
 var ALLOWED_PROVIDERS = /* @__PURE__ */ new Set([
@@ -7391,7 +7333,6 @@ var ALLOWED_PROVIDERS = /* @__PURE__ */ new Set([
   "openverse",
   "wikimedia",
   "ccmixter",
-  "itunes",
   "radiobrowser",
   "jamendo",
   "youtube",
@@ -7787,6 +7728,10 @@ function createApiApp(options = {}) {
       const artist = typeof req.query.artist === "string" ? req.query.artist.trim().slice(0, 140) : "";
       const durationRaw = typeof req.query.duration === "string" ? Number.parseInt(req.query.duration, 10) : 0;
       const durationSec = Number.isFinite(durationRaw) && durationRaw > 0 && durationRaw < 14400 ? durationRaw : void 0;
+      const rawMode = typeof req.query.mode === "string" ? req.query.mode.trim().toLowerCase() : "auto";
+      const mode = rawMode === "non-youtube" ? "non-youtube" : rawMode === "youtube-fallback" ? "youtube-fallback" : "auto";
+      const fullLengthOnly = req.query.fullLengthOnly === "true";
+      const excludeProviders = typeof req.query.exclude === "string" ? req.query.exclude.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean).slice(0, 15) : [];
       if (!title || !artist) {
         res.status(400).json({
           error: {
@@ -7796,20 +7741,65 @@ function createApiApp(options = {}) {
         });
         return;
       }
-      const cacheKey = `${title.toLowerCase()}::${artist.toLowerCase()}`;
+      const excludeKey = [...excludeProviders].sort().join(",");
+      const cacheKey = `${mode}::${fullLengthOnly ? "full" : "any"}::${excludeKey}::${title.toLowerCase()}::${artist.toLowerCase()}`;
       const cached = fullSourceCache.get(cacheKey);
       if (cached && cached.expiresAt > Date.now()) {
-        res.json({ track: cached.track, fromCache: true });
+        res.json({
+          track: cached.track,
+          fromCache: true,
+          sourceStage: cached.track?.providerId === "youtube" ? "youtube-fallback" : cached.track ? "non-youtube" : "none"
+        });
         return;
       }
       try {
-        const resolveFn = options.resolveFullSourceTrack ?? findBestYouTubeEmbedForTrack;
-        const track = await resolveFn({
-          title,
-          artist,
-          durationSec,
-          signal: AbortSignal.timeout(process.env.VERCEL ? 4500 : 6e3)
-        });
+        const timeoutMs = process.env.VERCEL ? 4500 : 6e3;
+        const signal = AbortSignal.timeout(timeoutMs);
+        let track = null;
+        if (mode === "youtube-fallback") {
+          const resolveYtFn = options.resolveFullSourceTrack ?? findBestYouTubeEmbedForTrack;
+          track = await resolveYtFn({
+            title,
+            artist,
+            durationSec,
+            signal
+          });
+        } else if (mode === "non-youtube") {
+          track = await resolveBestNonYouTubePlayableTrack({
+            engine,
+            title,
+            artist,
+            durationSec,
+            excludeProviders,
+            preferFullLengthOnly: fullLengthOnly,
+            signal
+          });
+        } else if (options.resolveFullSourceTrack) {
+          track = await options.resolveFullSourceTrack({
+            title,
+            artist,
+            durationSec,
+            signal
+          });
+        } else {
+          track = await resolveBestNonYouTubePlayableTrack({
+            engine,
+            title,
+            artist,
+            durationSec,
+            excludeProviders,
+            preferFullLengthOnly: fullLengthOnly,
+            signal
+          });
+          if (!track) {
+            track = await findBestYouTubeEmbedForTrack({
+              title,
+              artist,
+              durationSec,
+              signal
+            });
+          }
+        }
         if (fullSourceCache.size >= MAX_FULL_SOURCE_CACHE_SIZE) {
           const oldest = fullSourceCache.keys().next().value;
           if (oldest) fullSourceCache.delete(oldest);
@@ -7818,9 +7808,44 @@ function createApiApp(options = {}) {
           expiresAt: Date.now() + FULL_SOURCE_CACHE_TTL_MS,
           track
         });
-        res.json({ track, fromCache: false });
+        res.json({
+          track,
+          fromCache: false,
+          sourceStage: track?.providerId === "youtube" ? "youtube-fallback" : track ? "non-youtube" : "none"
+        });
       } catch {
-        res.json({ track: null, fromCache: false });
+        res.json({ track: null, fromCache: false, sourceStage: "none" });
+      }
+    }
+  );
+  app.get(
+    "/api/music/verify-source",
+    createRateLimitMiddleware(detailLimiter, "verify-source"),
+    async (req, res) => {
+      const url = typeof req.query.url === "string" ? req.query.url.trim() : "";
+      const provider = typeof req.query.provider === "string" ? req.query.provider.trim().toLowerCase() : "";
+      if (!url || !provider) {
+        res.status(400).json({
+          error: {
+            code: "INVALID_QUERY",
+            message: 'Both "url" and "provider" query parameters are required.'
+          }
+        });
+        return;
+      }
+      try {
+        const result = await verifyAudioStreamAccessible({
+          url,
+          providerId: provider,
+          signal: AbortSignal.timeout(process.env.VERCEL ? 2500 : 3e3)
+        });
+        res.json(result);
+      } catch {
+        res.json({
+          playable: false,
+          normalizedUrl: null,
+          reason: "Unable to verify audio source accessibility."
+        });
       }
     }
   );

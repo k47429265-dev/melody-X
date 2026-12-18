@@ -554,13 +554,13 @@ describe('Phase 3 Music Discovery Engine', () => {
       });
 
       const kidzCover = normalizeTrack({
-        providerId: 'itunes',
-        providerTrackId: 'it-kidz',
+        providerId: 'jamendo',
+        providerTrackId: 'jm-kidz',
         title: 'Shape of You',
         artist: 'KIDZ BOP Kids',
         album: 'KIDZ BOP 2021',
         duration: 215,
-        artworkUrl: 'https://is1-ssl.mzstatic.com/image/kidz.jpg',
+        artworkUrl: 'https://usercontent.jamendo.com?type=album&id=kidz&width=600',
         playbackType: 'direct-audio',
         availability: 'available',
       });
@@ -577,19 +577,19 @@ describe('Phase 3 Music Discovery Engine', () => {
       });
 
       const exactOriginal = normalizeTrack({
-        providerId: 'itunes',
-        providerTrackId: 'it-exact',
+        providerId: 'jamendo',
+        providerTrackId: 'jm-exact',
         title: 'Shape of You',
         artist: 'Ed Sheeran',
         album: '÷ (Deluxe)',
         duration: 234,
         releaseDate: '2017-01-06',
         genre: 'Pop',
-        artworkUrl: 'https://is1-ssl.mzstatic.com/image/600x600bb.jpg',
+        artworkUrl: 'https://usercontent.jamendo.com?type=album&id=exact&width=600',
         playbackType: 'direct-audio',
         availability: 'available',
         metadata: {
-          directAudioUrl: 'https://audio-ssl.itunes.apple.com/itunes-assets/shape.m4a',
+          directAudioUrl: 'https://mp3d.jamendo.com/?trackid=shape',
         },
       });
 

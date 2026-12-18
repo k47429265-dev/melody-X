@@ -1,13 +1,11 @@
-import { ExternalLink, Maximize2, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import {
   APP_ROUTES,
   useLibraryStore,
   useNavigationStore,
-  usePlayerStore,
   usePreferencesStore,
 } from '../../core';
 import { useAuthStore } from '../../features/authentication/authStore';
-import { validateSafeExternalPlaybackUrl } from '../../services/playback/MediaUrlValidator';
 import { BrandMark } from '../ui/BrandMark';
 import { RouteIcon } from '../ui/RouteIcon';
 
@@ -18,15 +16,11 @@ interface SidebarProps {
 export function Sidebar({ onCreatePlaylist }: SidebarProps) {
   const currentView = useNavigationStore((s) => s.currentView);
   const activeRoute = useNavigationStore((s) => s.activeRoute);
-  const isExpandedPlayerOpen = useNavigationStore((s) => s.isExpandedPlayerOpen);
   const navigate = useNavigationStore((s) => s.navigate);
   const openPlaylist = useNavigationStore((s) => s.openPlaylist);
   const openProfile = useNavigationStore((s) => s.openProfile);
-  const setExpandedPlayerOpen = useNavigationStore((s) => s.setExpandedPlayerOpen);
   const userPlaylists = useLibraryStore((s) => s.userPlaylists);
   const uiDesign = usePreferencesStore((s) => s.uiDesign);
-  const activeEmbed = usePlayerStore((s) => s.activeEmbed);
-  const safeExternalEmbedUrl = validateSafeExternalPlaybackUrl(activeEmbed?.sourceUrl);
 
   const authMode = useAuthStore((s) => s.mode);
   const user = useAuthStore((s) => s.user);
@@ -104,7 +98,7 @@ export function Sidebar({ onCreatePlaylist }: SidebarProps) {
   return (
     <aside
       aria-label="Primary navigation"
-      className={`hidden md:flex w-[264px] shrink-0 flex-col transition-all duration-200 ${asideDesignClass}`}
+      className={`hidden md:flex w-[256px] shrink-0 flex-col transition-all duration-200 ${asideDesignClass}`}
     >
       <div className="flex h-16 items-center px-5 border-b border-[var(--border-subtle)]">
         <button
@@ -172,48 +166,6 @@ export function Sidebar({ onCreatePlaylist }: SidebarProps) {
 
         {renderNavGroup('System', systemRoutes)}
       </nav>
-
-      {activeEmbed && !isExpandedPlayerOpen && (
-        <div className="border-t border-[var(--border-subtle)] px-3 py-3 space-y-2">
-          <div className="flex items-center justify-between gap-2 px-1">
-            <span className="truncate text-[11px] font-semibold text-[var(--text-primary)]">
-              {activeEmbed.providerId === 'youtube'
-                ? 'YouTube Video'
-                : activeEmbed.providerId === 'soundcloud'
-                  ? 'SoundCloud Player'
-                  : 'Embedded Player'}
-            </span>
-            <div className="flex items-center gap-1 shrink-0">
-              {safeExternalEmbedUrl && (
-                <a
-                  href={safeExternalEmbedUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label="Open track source externally"
-                  title="Open source page"
-                  className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-surface-elevated)] hover:text-[var(--text-primary)]"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </a>
-              )}
-              <button
-                type="button"
-                onClick={() => setExpandedPlayerOpen(true)}
-                aria-label="Expand video stage"
-                title="Expand player"
-                className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-surface-elevated)] hover:text-[var(--text-primary)]"
-              >
-                <Maximize2 className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-          <div
-            data-embed-stage="desktop-sidebar"
-            aria-label={`${activeEmbed.trackTitle} sidebar player stage`}
-            className="h-[200px] w-full rounded-xl border border-[var(--border-subtle)] bg-black/50"
-          />
-        </div>
-      )}
 
       <div className="border-t border-[var(--border-subtle)] p-4">
         <button

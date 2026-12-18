@@ -22,6 +22,10 @@ import type {
   UnifiedTrack,
 } from '../services/music/core/types.ts';
 import { createMusicEngine } from '../services/music/createMusicEngine.ts';
+import {
+  resolveBestNonYouTubePlayableTrack,
+  verifyAudioStreamAccessible,
+} from '../services/music/core/NonYouTubeSourceResolver.ts';
 import { findBestYouTubeEmbedForTrack } from '../services/music/providers/youtube/YouTubePublicDiscovery.ts';
 import { validateAuthorizedDirectAudioUrl } from '../services/playback/MediaUrlValidator.ts';
 
@@ -33,7 +37,6 @@ const ALLOWED_PROVIDERS = new Set<MusicProviderId>([
   'openverse',
   'wikimedia',
   'ccmixter',
-  'itunes',
   'radiobrowser',
   'jamendo',
   'youtube',
@@ -550,6 +553,23 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         Number.isFinite(durationRaw) && durationRaw > 0 && durationRaw < 14_400
           ? durationRaw
           : undefined;
+      const rawMode =
+        typeof req.query.mode === 'string' ? req.query.mode.trim().toLowerCase() : 'auto';
+      const mode: 'non-youtube' | 'youtube-fallback' | 'auto' =
+        rawMode === 'non-youtube'
+          ? 'non-youtube'
+          : rawMode === 'youtube-fallback'
+            ? 'youtube-fallback'
+            : 'auto';
+      const fullLengthOnly = req.query.fullLengthOnly === 'true';
+      const excludeProviders =
+        typeof req.query.exclude === 'string'
+          ? req.query.exclude
+              .split(',')
+              .map((s) => s.trim().toLowerCase())
+              .filter(Boolean)
+              .slice(0, 15)
+          : [];
 
       if (!title || !artist) {
         res.status(400).json({
@@ -561,21 +581,74 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         return;
       }
 
-      const cacheKey = `${title.toLowerCase()}::${artist.toLowerCase()}`;
+      const excludeKey = [...excludeProviders].sort().join(',');
+      const cacheKey = `${mode}::${fullLengthOnly ? 'full' : 'any'}::${excludeKey}::${title.toLowerCase()}::${artist.toLowerCase()}`;
       const cached = fullSourceCache.get(cacheKey);
       if (cached && cached.expiresAt > Date.now()) {
-        res.json({ track: cached.track, fromCache: true });
+        res.json({
+          track: cached.track,
+          fromCache: true,
+          sourceStage:
+            cached.track?.providerId === 'youtube'
+              ? 'youtube-fallback'
+              : cached.track
+                ? 'non-youtube'
+                : 'none',
+        });
         return;
       }
 
       try {
-        const resolveFn = options.resolveFullSourceTrack ?? findBestYouTubeEmbedForTrack;
-        const track = await resolveFn({
-          title,
-          artist,
-          durationSec,
-          signal: AbortSignal.timeout(process.env.VERCEL ? 4500 : 6000),
-        });
+        const timeoutMs = process.env.VERCEL ? 4500 : 6000;
+        const signal = AbortSignal.timeout(timeoutMs);
+        let track: UnifiedTrack | null = null;
+
+        if (mode === 'youtube-fallback') {
+          const resolveYtFn = options.resolveFullSourceTrack ?? findBestYouTubeEmbedForTrack;
+          track = await resolveYtFn({
+            title,
+            artist,
+            durationSec,
+            signal,
+          });
+        } else if (mode === 'non-youtube') {
+          track = await resolveBestNonYouTubePlayableTrack({
+            engine,
+            title,
+            artist,
+            durationSec,
+            excludeProviders,
+            preferFullLengthOnly: fullLengthOnly,
+            signal,
+          });
+        } else if (options.resolveFullSourceTrack) {
+          track = await options.resolveFullSourceTrack({
+            title,
+            artist,
+            durationSec,
+            signal,
+          });
+        } else {
+          // Default auto mode: search & verify ALL non-YouTube providers first,
+          // and only use YouTube as final fallback if none can supply playable audio.
+          track = await resolveBestNonYouTubePlayableTrack({
+            engine,
+            title,
+            artist,
+            durationSec,
+            excludeProviders,
+            preferFullLengthOnly: fullLengthOnly,
+            signal,
+          });
+          if (!track) {
+            track = await findBestYouTubeEmbedForTrack({
+              title,
+              artist,
+              durationSec,
+              signal,
+            });
+          }
+        }
 
         if (fullSourceCache.size >= MAX_FULL_SOURCE_CACHE_SIZE) {
           const oldest = fullSourceCache.keys().next().value;
@@ -586,9 +659,53 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           track,
         });
 
-        res.json({ track, fromCache: false });
+        res.json({
+          track,
+          fromCache: false,
+          sourceStage:
+            track?.providerId === 'youtube'
+              ? 'youtube-fallback'
+              : track
+                ? 'non-youtube'
+                : 'none',
+        });
       } catch {
-        res.json({ track: null, fromCache: false });
+        res.json({ track: null, fromCache: false, sourceStage: 'none' });
+      }
+    },
+  );
+
+  app.get(
+    '/api/music/verify-source',
+    createRateLimitMiddleware(detailLimiter, 'verify-source'),
+    async (req, res) => {
+      const url = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+      const provider =
+        typeof req.query.provider === 'string' ? req.query.provider.trim().toLowerCase() : '';
+
+      if (!url || !provider) {
+        res.status(400).json({
+          error: {
+            code: 'INVALID_QUERY',
+            message: 'Both "url" and "provider" query parameters are required.',
+          },
+        });
+        return;
+      }
+
+      try {
+        const result = await verifyAudioStreamAccessible({
+          url,
+          providerId: provider,
+          signal: AbortSignal.timeout(process.env.VERCEL ? 2500 : 3000),
+        });
+        res.json(result);
+      } catch {
+        res.json({
+          playable: false,
+          normalizedUrl: null,
+          reason: 'Unable to verify audio source accessibility.',
+        });
       }
     },
   );

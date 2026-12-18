@@ -30,9 +30,9 @@ const YOUTUBE_EMBED_UNBOUND_CAPABILITIES: PlaybackControlsCapability = {
   canMute: false,
   canNext: true,
   canPrevious: true,
-  modeLabel: 'YouTube Player',
+  modeLabel: 'YouTube Fallback',
   limitationNote:
-    'Connecting to the official YouTube player. Controls activate once ready.',
+    'Connecting to the official YouTube fallback player because no direct-audio stream was available.',
 };
 
 const YOUTUBE_EMBED_BOUND_CAPABILITIES: PlaybackControlsCapability = {
@@ -42,9 +42,9 @@ const YOUTUBE_EMBED_BOUND_CAPABILITIES: PlaybackControlsCapability = {
   canMute: true,
   canNext: true,
   canPrevious: true,
-  modeLabel: 'YouTube Player',
+  modeLabel: 'YouTube Fallback',
   limitationNote:
-    'Full-length playback via the official YouTube embedded player. Regional and licensing policies apply.',
+    'Playing via the official YouTube fallback embed because no direct-audio stream was available.',
 };
 
 const YOUTUBE_READY_TIMEOUT_MS = 12_000;

@@ -5,7 +5,7 @@ Melody X is a cross-platform music streaming and discovery application uniting m
 ## Release Status (`v1.0.0`)
 
 - **Web & Express API (`server.ts`)**: Production-ready (`vite build`, rate limiting, CORS origin validation, security headers, health checks).
-- **Discovery & Search**: Unified relevance-ranked search across free zero-key sources (iTunes Previews, Audius, Internet Archive, Wikimedia Commons, ccMixter, Openverse Audio, Radio Browser) plus optional keyed sources (Jamendo, YouTube, SoundCloud), with canonical track deduplication and latest charts.
+- **Discovery & Search**: Unified relevance-ranked search across free zero-key sources (Audius, Internet Archive, Wikimedia Commons, ccMixter, Openverse Audio, Radio Browser) plus optional keyed sources (Jamendo, YouTube, SoundCloud), with canonical track deduplication and latest charts.
 - **Playback & Personalization**: Direct audio & embed playback, queue management, synchronized LRCLIB lyrics, 5-band Web Audio equalizer, listening stats, smart playlists, theme selector, and guest/cloud library persistence.
 - **Cloud Sync & Android**: Supabase Auth + RLS PostgreSQL synchronization and Expo EAS Android configuration (`app.config.ts`, `eas.json`).
 

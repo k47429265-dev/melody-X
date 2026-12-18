@@ -117,12 +117,12 @@ function makeDemoTrack(
     artist,
     album,
     duration,
-    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music/600x600bb.jpg',
+    artworkUrl: 'https://audius.co/art.jpg',
     sourceUrl: `https://example.com/${providerId}/${id}`,
     playbackType: 'direct-audio',
     availability: 'available',
     metadata: {
-      directAudioUrl: `https://audio-ssl.itunes.apple.com/sample-${id}.m4a`,
+      directAudioUrl: `https://mp3d.jamendo.com/?trackid=${id}`,
     },
   });
 }
@@ -252,14 +252,14 @@ describe('Vercel Production Search & Serverless API Deployment', () => {
     // Healthy provider returning multi-word hits + duplicate across providers
     registry.register(
       createStubProvider({
-        id: 'itunes',
-        displayName: 'Apple Previews',
+        id: 'archive',
+        displayName: 'Internet Archive',
         searchTracksFn: async ({ query }) => {
           const catalog = [
-            makeDemoTrack('itunes', '101', 'Shape of You', 'Ed Sheeran', 'Divide', 234),
-            makeDemoTrack('itunes', '102', 'Blinding Lights', 'The Weeknd', 'After Hours', 200),
-            makeDemoTrack('itunes', '103', 'Believer', 'Imagine Dragons', 'Evolve', 204),
-            makeDemoTrack('itunes', '104', 'Faded', 'Alan Walker', 'Different World', 212),
+            makeDemoTrack('archive', '101', 'Shape of You', 'Ed Sheeran', 'Divide', 234),
+            makeDemoTrack('archive', '102', 'Blinding Lights', 'The Weeknd', 'After Hours', 200),
+            makeDemoTrack('archive', '103', 'Believer', 'Imagine Dragons', 'Evolve', 204),
+            makeDemoTrack('archive', '104', 'Faded', 'Alan Walker', 'Different World', 212),
           ];
           const q = query.toLowerCase();
           return {
@@ -484,13 +484,13 @@ describe('Vercel Production Search & Serverless API Deployment', () => {
       .filter((p) => p.configured && !p.isMock)
       .map((p) => p.id);
     for (const freeId of [
-      'itunes',
       'audius',
       'archive',
       'wikimedia',
       'ccmixter',
       'openverse',
       'radiobrowser',
+      'youtube',
     ] as const) {
       assert.ok(configuredIds.includes(freeId), `Expected free provider ${freeId} configured`);
     }
@@ -500,11 +500,11 @@ describe('Vercel Production Search & Serverless API Deployment', () => {
     const registry = new MusicRegistry();
     registry.register(
       createStubProvider({
-        id: 'itunes',
-        displayName: 'iTunes Search',
+        id: 'archive',
+        displayName: 'Internet Archive',
         searchTracksFn: async ({ query }) => ({
           supported: true,
-          items: [makeDemoTrack('itunes', 'it-901', query, 'Ed Sheeran', 'Divide', 233)],
+          items: [makeDemoTrack('archive', 'arch-901', query, 'Ed Sheeran', 'Divide', 233)],
           hasMore: false,
         }),
       }),

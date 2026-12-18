@@ -11,7 +11,6 @@ export type ProviderId =
   | 'openverse'
   | 'wikimedia'
   | 'ccmixter'
-  | 'itunes'
   | 'radiobrowser'
   | 'soundcloud'
   | 'youtube';

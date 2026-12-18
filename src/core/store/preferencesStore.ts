@@ -10,7 +10,6 @@ const STORAGE_KEY = 'unified_music_guest_prefs_v2';
 const FREE_SOURCES_MIGRATED_KEY = 'unified_music_free_sources_migrated_v2';
 
 const FREE_ZERO_KEY_PROVIDERS: readonly string[] = [
-  'itunes',
   'audius',
   'openverse',
   'wikimedia',
@@ -24,7 +23,6 @@ export const DEFAULT_PREFERRED_PROVIDERS: readonly string[] = [
   'openverse',
   'wikimedia',
   'ccmixter',
-  'itunes',
   'radiobrowser',
   'jamendo',
   'youtube',
@@ -113,9 +111,13 @@ function readInitialPreferences(): PersistedPreferences {
 
     const rawProviders =
       Array.isArray(parsed.preferredProviders) && parsed.preferredProviders.length > 0
-        ? parsed.preferredProviders.filter((item): item is string => typeof item === 'string')
+        ? parsed.preferredProviders.filter(
+            (item): item is string => typeof item === 'string' && item !== 'itunes',
+          )
         : [...DEFAULT_PREFERRED_PROVIDERS];
-    const mergedProviders = mergeFreeDiscoveryProviders(rawProviders);
+    const mergedProviders = mergeFreeDiscoveryProviders(
+      rawProviders.length > 0 ? rawProviders : [...DEFAULT_PREFERRED_PROVIDERS],
+    );
 
     const hydrated: PersistedPreferences = {
       theme: validTheme,
@@ -304,10 +306,10 @@ export const usePreferencesStore = create<PreferencesState>((set) => ({
           : state.theme;
       const rawCloudProviders =
         Array.isArray(row.preferred_providers) && row.preferred_providers.length > 0
-          ? row.preferred_providers
+          ? row.preferred_providers.filter((id) => id !== 'itunes')
           : state.preferredProviders;
       const hasAnyZeroKeyDiscovery = rawCloudProviders.some(
-        (id) => id === 'itunes' || id === 'audius' || id === 'ccmixter',
+        (id) => id === 'audius' || id === 'ccmixter' || id === 'internet-archive',
       );
       const preferredProviders = hasAnyZeroKeyDiscovery
         ? rawCloudProviders

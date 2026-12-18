@@ -64,6 +64,7 @@ export class DirectAudioAdapter implements PlaybackAdapter {
 
   private audio: AudioElementLike | null = null;
   private cleanupListeners: (() => void) | null = null;
+  private loadWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
   private currentTrack: PlayableTrack | null = null;
   private corsFallbackAttempted = false;
 
@@ -147,10 +148,24 @@ export class DirectAudioAdapter implements PlaybackAdapter {
       audio.crossOrigin = 'anonymous';
     }
 
+    const clearWatchdog = () => {
+      if (this.loadWatchdogTimer) {
+        clearTimeout(this.loadWatchdogTimer);
+        this.loadWatchdogTimer = null;
+      }
+    };
+
     const onLoadStart = () => this.bus.emit({ type: 'status', status: 'loading' });
     const onWaiting = () => this.bus.emit({ type: 'status', status: 'buffering' });
-    const onPlaying = () => this.bus.emit({ type: 'status', status: 'playing' });
+    const onPlaying = () => {
+      clearWatchdog();
+      this.bus.emit({ type: 'status', status: 'playing' });
+    };
+    const onCanPlay = () => {
+      clearWatchdog();
+    };
     const onPause = () => {
+      clearWatchdog();
       // Avoid emitting paused after ended or after stop() cleared this.audio
       if (!this.audio) return;
       if (
@@ -163,11 +178,13 @@ export class DirectAudioAdapter implements PlaybackAdapter {
       this.bus.emit({ type: 'status', status: 'paused' });
     };
     const onMetadata = () => {
+      clearWatchdog();
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
         this.bus.emit({ type: 'duration', durationSec: audio.duration });
       }
     };
     const onTimeUpdate = () => {
+      clearWatchdog();
       const dur =
         Number.isFinite(audio.duration) && audio.duration > 0
           ? audio.duration
@@ -179,9 +196,11 @@ export class DirectAudioAdapter implements PlaybackAdapter {
       });
     };
     const onEnded = () => {
+      clearWatchdog();
       this.bus.emit({ type: 'ended' });
     };
     const onError = () => {
+      clearWatchdog();
       if (!this.audio) return;
       // If crossOrigin='anonymous' caused a load failure on a remote stream lacking CORS headers,
       // transparently fall back to direct non-CORS playback so listening is never interrupted.
@@ -207,6 +226,7 @@ export class DirectAudioAdapter implements PlaybackAdapter {
     const bindings: readonly [string, () => void][] = [
       ['loadstart', onLoadStart],
       ['waiting', onWaiting],
+      ['canplay', onCanPlay],
       ['playing', onPlaying],
       ['pause', onPause],
       ['loadedmetadata', onMetadata],
@@ -221,6 +241,7 @@ export class DirectAudioAdapter implements PlaybackAdapter {
     }
 
     this.cleanupListeners = () => {
+      clearWatchdog();
       for (const [evt, fn] of bindings) {
         audio.removeEventListener(evt, fn);
       }
@@ -238,6 +259,21 @@ export class DirectAudioAdapter implements PlaybackAdapter {
     }
 
     if (options.autoPlay) {
+      this.loadWatchdogTimer = setTimeout(() => {
+        this.loadWatchdogTimer = null;
+        if (this.audio === audio) {
+          this.bus.emit({
+            type: 'error',
+            error: createPlaybackError({
+              code: 'NETWORK_ERROR',
+              message: 'Audio stream timed out while loading. Trying next available source.',
+              providerId: track.providerId,
+              retryable: true,
+              externalUrl: track.sourceUrl,
+            }),
+          });
+        }
+      }, 10_000);
       await this.play();
     } else {
       this.bus.emit({ type: 'status', status: 'paused' });

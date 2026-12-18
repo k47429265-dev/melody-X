@@ -398,6 +398,9 @@ export const musicApiClient = {
     title: string;
     artist: string;
     durationSec?: number;
+    mode?: 'non-youtube' | 'youtube-fallback' | 'auto';
+    excludeProviders?: readonly string[];
+    fullLengthOnly?: boolean;
     signal?: AbortSignal;
   }): Promise<import('../core/types').UnifiedTrack | null> {
     const title = params.title.trim();
@@ -409,6 +412,15 @@ export const musicApiClient = {
     url.searchParams.set('artist', artist);
     if (params.durationSec && params.durationSec > 0) {
       url.searchParams.set('duration', String(Math.round(params.durationSec)));
+    }
+    if (params.mode) {
+      url.searchParams.set('mode', params.mode);
+    }
+    if (params.excludeProviders && params.excludeProviders.length > 0) {
+      url.searchParams.set('exclude', params.excludeProviders.join(','));
+    }
+    if (params.fullLengthOnly) {
+      url.searchParams.set('fullLengthOnly', 'true');
     }
 
     try {
@@ -424,6 +436,44 @@ export const musicApiClient = {
       return payload.track ?? null;
     } catch {
       return null;
+    }
+  },
+
+  async verifyAudioSource(params: {
+    url: string;
+    providerId: string;
+    signal?: AbortSignal;
+  }): Promise<{ playable: boolean; reason?: string }> {
+    const cleanUrl = params.url.trim();
+    const cleanProvider = params.providerId.trim().toLowerCase();
+    if (!cleanUrl || !cleanProvider) {
+      return { playable: false, reason: 'Missing stream URL or provider.' };
+    }
+
+    const endpoint = buildApiUrl('/api/music/verify-source');
+    endpoint.searchParams.set('url', cleanUrl);
+    endpoint.searchParams.set('provider', cleanProvider);
+
+    try {
+      const response = await fetch(endpoint.toString(), {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: params.signal,
+      });
+      if (!response.ok) {
+        return { playable: true };
+      }
+      const payload = (await response.json()) as {
+        playable?: boolean;
+        reason?: string;
+      };
+      if (typeof payload.playable === 'boolean') {
+        return { playable: payload.playable, reason: payload.reason };
+      }
+      return { playable: true };
+    } catch {
+      // Fail open on transient verifier outage so direct <audio> playback can still attempt
+      return { playable: true };
     }
   },
 };

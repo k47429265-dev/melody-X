@@ -285,12 +285,11 @@ describe('YouTube IFrame Playback & Unified Player Integration', () => {
       artworkUrl: 'https://example.com/art.jpg',
       alternateSources: [
         {
-          id: 'jamendo:track:4567',
-          providerId: 'jamendo',
-          providerTrackId: '4567',
-          sourceUrl: 'https://www.jamendo.com/track/4567',
-          streamUrl: 'https://mp3d.jamendo.com/?trackid=4567',
-          playbackType: 'direct-audio',
+          id: 'youtube:track:kXYiU_JCYtU',
+          providerId: 'youtube',
+          providerTrackId: 'kXYiU_JCYtU',
+          sourceUrl: 'https://www.youtube.com/watch?v=kXYiU_JCYtU',
+          playbackType: 'official-embed',
           availability: 'available',
         },
       ],
@@ -298,16 +297,25 @@ describe('YouTube IFrame Playback & Unified Player Integration', () => {
 
     await manager.playTrack(track);
     assert.equal(manager.getSnapshot().activeEmbed?.providerId, 'youtube');
+    assert.equal(manager.getSnapshot().activeEmbed?.videoId, 'JGwWNGJdvx8');
 
     // Trigger YouTube embed error (e.g. API load failure or embed-disabled 150)
     yt.handleApiLoadFailure('Blocked by client environment');
     await new Promise((r) => setTimeout(r, 25));
 
-    const snap = manager.getSnapshot();
-    assert.equal(snap.currentTrack?.providerId, 'jamendo');
+    // Fails over cleanly to backup legal source and plays when ready
+    let snap = manager.getSnapshot();
+    assert.equal(snap.currentTrack?.id, 'youtube:track:kXYiU_JCYtU');
+    assert.equal(snap.activeEmbed?.videoId, 'kXYiU_JCYtU');
+
+    const bridge = new FakeYouTubeBridge();
+    yt.attachBridge(bridge);
+    bridge.playerState = 1;
+    yt.handlePlayerStateChange(1);
+
+    snap = manager.getSnapshot();
     assert.equal(snap.status, 'playing');
     assert.equal(snap.isPlaying, true);
-    assert.equal(snap.activeEmbed, null);
     assert.equal(snap.currentTrack?.title, 'Shape of You');
     assert.equal(snap.currentTrack?.artist, 'Ed Sheeran');
     assert.equal(snap.currentTrack?.artworkUrl, 'https://example.com/art.jpg');
@@ -315,7 +323,7 @@ describe('YouTube IFrame Playback & Unified Player Integration', () => {
     await manager.dispose();
   });
 
-  it('integrates the YouTube player into desktop, mobile, and expanded Melody X views without a detached bottom-right floating box', () => {
+  it('removes the YouTube Video panel from the left sidebar while keeping YouTube playback compliant across desktop dock, mobile, and expanded player views', () => {
     const hostSrc = readFileSync(
       resolve(process.cwd(), 'src/components/player/EmbeddedPlayerHost.tsx'),
       'utf8',
@@ -333,18 +341,21 @@ describe('YouTube IFrame Playback & Unified Player Integration', () => {
       'utf8',
     );
 
-    // Must not use the old detached floating popup positioning
-    assert.equal(hostSrc.includes('bottom-[152px] right-4'), false);
+    // Left sidebar must not render the YouTube Video panel or sidebar embed stage
+    assert.equal(sidebarSrc.includes('data-embed-stage'), false);
+    assert.equal(sidebarSrc.includes('YouTube Video'), false);
+    assert.equal(sidebarSrc.includes('usePlayerStore'), false);
+    assert.ok(sidebarSrc.includes('w-[256px]'));
 
-    // Must align onto unified stage anchors and keep >= 200x200px visible YouTube controls
+    // Embed host must clean up desktop-sidebar logic and keep >= 200x200px visible YouTube controls
+    assert.equal(hostSrc.includes('desktop-sidebar'), false);
     assert.ok(hostSrc.includes('data-embed-stage="expanded"'));
     assert.ok(hostSrc.includes('data-embed-stage="mobile-player"'));
-    assert.ok(hostSrc.includes('data-embed-stage="desktop-sidebar"'));
+    assert.ok(hostSrc.includes('desktop-dock'));
     assert.ok(hostSrc.includes('Math.max(200'));
     assert.ok(hostSrc.includes('controls: 1'));
     assert.ok(hostSrc.includes('fs: 1'));
 
-    assert.ok(sidebarSrc.includes('data-embed-stage="desktop-sidebar"'));
     assert.ok(miniSrc.includes('data-embed-stage="mobile-player"'));
     assert.ok(expandedSrc.includes('data-embed-stage="expanded"'));
   });

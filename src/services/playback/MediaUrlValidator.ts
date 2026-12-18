@@ -50,8 +50,7 @@ const DIRECT_AUDIO_HOST_ALLOWLIST: Record<
   | 'audius'
   | 'openverse'
   | 'wikimedia'
-  | 'ccmixter'
-  | 'itunes',
+  | 'ccmixter',
   readonly string[]
 > = {
   'internet-archive': ['archive.org'],
@@ -59,7 +58,6 @@ const DIRECT_AUDIO_HOST_ALLOWLIST: Record<
   audius: ['audius.co'],
   wikimedia: ['upload.wikimedia.org', 'wikimedia.org'],
   ccmixter: ['ccmixter.org', 'dig.ccmixter.org'],
-  itunes: ['audio-ssl.itunes.apple.com', 'itunes.apple.com'],
   openverse: [
     'jamendo.com',
     'upload.wikimedia.org',
@@ -83,8 +81,7 @@ export function validateAuthorizedDirectAudioUrl(
     | 'audius'
     | 'openverse'
     | 'wikimedia'
-    | 'ccmixter'
-    | 'itunes',
+    | 'ccmixter',
 ): string | null {
   const parsed = parseSafeHttpUrl(rawUrl);
   if (!parsed) return null;

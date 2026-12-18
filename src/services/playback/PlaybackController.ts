@@ -27,6 +27,14 @@ export function createPlaybackController(options?: {
   initialQueue?: readonly PlayableTrack[];
   onTrackPlayed?: (track: PlayableTrack) => void;
   resolveFullTrack?: (track: PlayableTrack) => Promise<PlayableTrack>;
+  resolveNonYouTubeTrack?: (
+    track: PlayableTrack,
+    excludeProviders: readonly string[],
+  ) => Promise<PlayableTrack | null>;
+  resolveYouTubeFallback?: (track: PlayableTrack) => Promise<PlayableTrack | null>;
+  verifyPlayableSource?: (
+    track: PlayableTrack,
+  ) => Promise<{ playable: boolean; reason?: string }>;
 }): PlaybackControllerInstance {
   const registry = new PlaybackRegistry();
 
@@ -60,6 +68,9 @@ export function createPlaybackController(options?: {
     initialContextLabel: initialQueue.length > 0 ? 'Queue' : '',
     onTrackPlayed: options?.onTrackPlayed,
     resolveFullTrack: options?.resolveFullTrack,
+    resolveNonYouTubeTrack: options?.resolveNonYouTubeTrack,
+    resolveYouTubeFallback: options?.resolveYouTubeFallback,
+    verifyPlayableSource: options?.verifyPlayableSource,
   });
 
   return {

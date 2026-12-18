@@ -7,7 +7,6 @@ import {
 import { AudiusProvider } from './providers/audius/AudiusProvider.ts';
 import { CcMixterProvider } from './providers/ccmixter/CcMixterProvider.ts';
 import { InternetArchiveProvider } from './providers/internet-archive/InternetArchiveProvider.ts';
-import { ITunesProvider } from './providers/itunes/ITunesProvider.ts';
 import { JamendoProvider } from './providers/jamendo/JamendoProvider.ts';
 import { MockProvider } from './providers/mock/MockProvider.ts';
 import { OpenverseProvider } from './providers/openverse/OpenverseProvider.ts';
@@ -74,14 +73,6 @@ export function createMusicEngine(options: CreateMusicEngineOptions = {}): {
       fetchFn: options.fetchFn,
     }),
     settings.enabledProviders.ccmixter,
-  );
-
-  registry.register(
-    new ITunesProvider({
-      enabled: settings.enabledProviders.itunes,
-      fetchFn: options.fetchFn,
-    }),
-    settings.enabledProviders.itunes,
   );
 
   registry.register(

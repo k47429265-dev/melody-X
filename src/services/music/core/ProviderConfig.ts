@@ -92,7 +92,6 @@ export function loadServerProviderSettings(): ProviderRuntimeSettings {
       openverse: true,
       wikimedia: true,
       ccmixter: true,
-      itunes: true,
       radiobrowser: true,
       jamendo: true,
       youtube: true,

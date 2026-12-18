@@ -5,7 +5,6 @@ import { describe, it } from 'node:test';
 import {
   CcMixterProvider,
   createMusicEngine,
-  ITunesProvider,
   LatestSongsReferenceService,
   loadServerProviderSettings,
   parseSpotifyPublicCharts,
@@ -105,86 +104,6 @@ describe('Free Zero-Key Providers & Spotify / YouTube Music Latest Charts', () =
     }
   });
 
-  it('normalizes Apple Previews (iTunes) tracks, albums, artists and upgrades 600x600 artwork', async () => {
-    const mockFetch: typeof fetch = async (input) => {
-      const url = String(input);
-      if (url.includes('entity=song') && url.includes('/search')) {
-        return makeJsonResponse({
-          resultCount: 1,
-          results: [
-            {
-              wrapperType: 'track',
-              kind: 'song',
-              trackId: 1440857781,
-              artistId: 5468295,
-              collectionId: 1440857780,
-              trackName: 'Get Lucky',
-              artistName: 'Daft Punk',
-              collectionName: 'Random Access Memories',
-              previewUrl: 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview1/sample.m4a',
-              artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/Music/100x100bb.jpg',
-              releaseDate: '2013-05-17T07:00:00Z',
-              trackTimeMillis: 369626,
-              primaryGenreName: 'Electronic',
-              trackViewUrl: 'https://music.apple.com/us/album/get-lucky/1440857780?i=1440857781',
-            },
-          ],
-        });
-      }
-      if (url.includes('/lookup') && url.includes('entity=song')) {
-        return makeJsonResponse({
-          resultCount: 2,
-          results: [
-            {
-              wrapperType: 'collection',
-              collectionId: 1440857780,
-              artistId: 5468295,
-              collectionName: 'Random Access Memories',
-              artistName: 'Daft Punk',
-              artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/Music/100x100bb.jpg',
-              trackCount: 13,
-              releaseDate: '2013-05-17T07:00:00Z',
-            },
-            {
-              wrapperType: 'track',
-              kind: 'song',
-              trackId: 1440857781,
-              trackName: 'Get Lucky',
-              artistName: 'Daft Punk',
-              collectionName: 'Random Access Memories',
-              previewUrl: 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview1/sample.m4a',
-              trackTimeMillis: 369626,
-            },
-          ],
-        });
-      }
-      return makeJsonResponse({ resultCount: 0, results: [] });
-    };
-
-    const provider = new ITunesProvider({ fetchFn: mockFetch });
-    const tracks = await provider.searchTracks({ query: 'daft punk', limit: 5, page: 1 });
-    assert.equal(tracks.supported, true);
-    if (tracks.supported) {
-      assert.equal(tracks.items.length, 1);
-      const t = tracks.items[0];
-      assert.equal(t.id, 'itunes:track:1440857781');
-      assert.equal(t.duration, 370);
-      assert.equal(
-        t.artworkUrl,
-        'https://is1-ssl.mzstatic.com/image/thumb/Music/600x600bb.jpg',
-      );
-      assert.equal(t.playbackType, 'direct-audio');
-      assert.equal(t.rights?.redistributionPermission, 'prohibited');
-    }
-
-    const album = await provider.getAlbum('1440857780');
-    assert.equal(album.supported, true);
-    if (album.supported) {
-      assert.equal(album.item?.tracks.length, 1);
-      assert.equal(album.item?.title, 'Random Access Memories');
-    }
-  });
-
   it('filters Radio Browser results strictly to public HTTPS live streams and blocks unsafe hosts', async () => {
     const mockFetch: typeof fetch = async () =>
       makeJsonResponse([
@@ -233,7 +152,7 @@ describe('Free Zero-Key Providers & Spotify / YouTube Music Latest Charts', () =
       null,
     );
     assert.equal(
-      validateAuthorizedDirectAudioUrl('https://evil.example.com/p.m4a', 'itunes'),
+      validateAuthorizedDirectAudioUrl('https://evil.example.com/p.mp3', 'audius'),
       null,
     );
     assert.equal(
@@ -321,62 +240,95 @@ describe('Free Zero-Key Providers & Spotify / YouTube Music Latest Charts', () =
       if (url.includes('youtube.com/feeds/videos.xml')) {
         return new Response(sampleYtAtom, { status: 200 });
       }
-      if (url.includes('rss.marketingtools.apple.com')) {
-        return makeJsonResponse({ feed: { results: [] } });
-      }
-      if (url.includes('itunes.apple.com/search')) {
-        return makeJsonResponse({
-          resultCount: 1,
-          results: [
+      if (url.includes('youtube.com/results')) {
+        const fakeYt = {
+          contents: [
             {
-              wrapperType: 'track',
-              kind: 'song',
-              trackId: 777111,
-              trackName: url.includes('Neon') ? 'Neon Horizon' : 'Midnight Echoes',
-              artistName: url.includes('Neon') ? 'Kira Sol' : 'Nova Sky',
-              previewUrl: 'https://audio-ssl.itunes.apple.com/itunes-assets/test.m4a',
-              artworkUrl100: 'https://is1-ssl.mzstatic.com/image/100x100bb.jpg',
-              trackTimeMillis: 195000,
+              videoRenderer: {
+                videoId: 'ytNeonHoriz01',
+                title: { runs: [{ text: 'Kira Sol - Neon Horizon (Official Audio)' }] },
+                ownerText: { runs: [{ text: 'Kira Sol - Topic' }] },
+                lengthText: { simpleText: '3:15' },
+              },
             },
           ],
-        });
+        };
+        return new Response(
+          `<html><script>var ytInitialData = ${JSON.stringify(fakeYt)};</script></html>`,
+          { status: 200 },
+        );
       }
       return makeJsonResponse({}, 404);
     };
 
-    const service = new LatestSongsReferenceService({ fetchFn: mockFetch, cacheTtlMs: 60_000 });
+    const service = new LatestSongsReferenceService({
+      fetchFn: mockFetch,
+      cacheTtlMs: 60_000,
+      resolveNonYouTubeTrack: async (track) => {
+        if (track.title === 'Midnight Echoes') {
+          return {
+            id: 'audius:track:mid-1',
+            providerId: 'audius',
+            providerTrackId: 'mid-1',
+            title: track.title,
+            artist: track.artist,
+            artistId: 'art1',
+            album: 'Single',
+            albumId: null,
+            artworkUrl: track.artworkUrl,
+            duration: 205,
+            releaseDate: track.releaseDate,
+            genre: 'Electronic',
+            sourceUrl: 'https://audius.co/novasky/midnight-echoes',
+            playbackType: 'direct-audio',
+            availability: 'available',
+            explicit: false,
+            metadata: {
+              directAudioUrl: 'https://discoveryprovider.audius.co/v1/tracks/mid-1/stream',
+            },
+          };
+        }
+        return null;
+      },
+    });
     const first = await service.getLatestSongs();
     assert.equal(first.fromCache, false);
     assert.equal(spotifyHits, 1);
     assert.ok(first.globalCharts.length >= 2);
-    // Full-length official-embed stays primary when available, with 30s preview retained as alternate fallback
-    assert.equal(first.globalCharts[0].playbackType, 'official-embed');
+    // Non-YouTube-First: full-length Audius direct-audio is promoted primary, while YouTube official-embed stays in alternateSources as fallback
+    assert.equal(first.globalCharts[0].playbackType, 'direct-audio');
+    assert.equal(first.globalCharts[0].providerId, 'audius');
     assert.ok(
       first.globalCharts[0].alternateSources?.some(
-        (alt) => alt.providerId === 'itunes' && alt.isPreviewStream === true,
+        (alt) => alt.providerId === 'youtube' && alt.playbackType === 'official-embed',
       ),
     );
-    // Tracks without an embed/full match fall back to playable iTunes preview
-    assert.equal(first.globalCharts[1].playbackType, 'direct-audio');
+    // Tracks without a non-YouTube source fall back cleanly to full-length YouTube official-embed
+    assert.equal(first.globalCharts[1].playbackType, 'official-embed');
+    assert.equal(first.globalCharts[1].providerId, 'youtube');
     assert.ok(first.referenceSources.some((s) => s.id === 'spotify' && s.status === 'ok'));
     assert.ok(first.referenceSources.some((s) => s.id === 'youtube-music' && s.status === 'ok'));
+    assert.equal(
+      first.referenceSources.some((s) => String(s.id) === 'apple-music'),
+      false,
+    );
 
     const cached = await service.getLatestSongs();
     assert.equal(cached.fromCache, true);
     assert.equal(spotifyHits, 1);
   });
 
-  it('registers all 11 providers cleanly in createMusicEngine and preserves Phase 8.1 UI hygiene', () => {
+  it('registers all 10 providers cleanly in createMusicEngine and preserves Phase 8.1 UI hygiene', () => {
     const settings = loadServerProviderSettings();
     const { engine } = createMusicEngine({ settings });
     const ids = engine.getProviders().map((p) => p.id);
+    assert.equal(ids.includes('itunes' as never), false, 'itunes must be completely removed');
     for (const expected of [
       'archive',
       'audius',
       'openverse',
       'wikimedia',
       'ccmixter',
-      'itunes',
       'radiobrowser',
       'jamendo',
       'youtube',

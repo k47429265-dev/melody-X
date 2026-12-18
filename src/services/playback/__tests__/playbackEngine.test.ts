@@ -429,7 +429,7 @@ describe('Phase 4 Unified Audio Playback Engine', () => {
 
       const manager = new PlaybackManager({ registry });
 
-      // YouTube embed
+      // YouTube embed (YouTube-only track with no non-YouTube direct audio alternates)
       const ytTrack = makeTrack({
         id: 'youtube:track:dQw4w9WgXcQ',
         providerId: 'youtube',
@@ -437,16 +437,6 @@ describe('Phase 4 Unified Audio Playback Engine', () => {
         playbackMethod: 'official-embed',
         streamUrl: null,
         sourceUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
-        alternateSources: [
-          {
-            id: 'jamendo:track:909',
-            providerId: 'jamendo',
-            providerTrackId: '909',
-            sourceUrl: 'https://www.jamendo.com/track/909',
-            playbackType: 'direct-audio',
-            availability: 'available',
-          },
-        ],
       });
 
       await manager.playTrack(ytTrack);
@@ -459,6 +449,28 @@ describe('Phase 4 Unified Audio Playback Engine', () => {
       yt.handlePlayerError(150);
       assert.equal(manager.getSnapshot().status, 'error');
       assert.equal(manager.getSnapshot().error?.code, 'UNAVAILABLE_TRACK');
+
+      // Explicit alternate source switching from Jamendo direct-audio to SoundCloud widget
+      const switchableTrack = makeTrack({
+        id: 'jamendo:track:909',
+        providerId: 'jamendo',
+        providerTrackId: '909',
+        streamUrl: 'https://mp3d.jamendo.com/?trackid=909',
+        alternateSources: [
+          {
+            id: 'soundcloud:track:777',
+            providerId: 'soundcloud',
+            providerTrackId: '777',
+            sourceUrl: 'https://soundcloud.com/artist/track-777',
+            playbackType: 'official-embed',
+            availability: 'available',
+          },
+        ],
+      });
+      await manager.playTrack(switchableTrack);
+      assert.equal(manager.getSnapshot().status, 'playing');
+      await manager.switchAlternateSource(switchableTrack.alternateSources![0]);
+      assert.equal(manager.getSnapshot().activeEmbed?.providerId, 'soundcloud');
 
       // SoundCloud widget
       const scTrack = makeTrack({

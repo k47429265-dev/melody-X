@@ -1,6 +1,10 @@
 import type { RepeatMode } from '../../core/types/music';
 import { recordClientEvent } from '../monitoring/clientMonitor';
-import { scorePlaybackSourcePriority } from '../music/core/CanonicalTrackIdentity';
+import {
+  isYouTubePlaybackSource,
+  scorePlaybackSourcePriority,
+  validateTrackIdentityMatch,
+} from '../music/core/CanonicalTrackIdentity';
 import type { TrackAlternateSource } from '../music/core/types';
 import {
   type AudioInterruptionEvent,
@@ -38,12 +42,23 @@ export interface PlaybackManagerOptions {
   readonly initialContextLabel?: string;
   readonly onTrackPlayed?: (track: PlayableTrack) => void;
   readonly resolveFullTrack?: (track: PlayableTrack) => Promise<PlayableTrack>;
+  readonly resolveNonYouTubeTrack?: (
+    track: PlayableTrack,
+    excludeProviders: readonly string[],
+  ) => Promise<PlayableTrack | null>;
+  readonly resolveYouTubeFallback?: (
+    track: PlayableTrack,
+  ) => Promise<PlayableTrack | null>;
+  readonly verifyPlayableSource?: (
+    track: PlayableTrack,
+  ) => Promise<{ playable: boolean; reason?: string }>;
 }
 
 /**
  * Centralized PlaybackManager orchestrating modular playback adapters,
- * queue transitions, single-session exclusivity, Web Media Session metadata,
- * and unified snapshot updates without coupling to any single music provider.
+ * Non-YouTube-First source selection and verification, queue transitions,
+ * single-session exclusivity, Web Media Session metadata, and unified
+ * snapshot updates without coupling to any single music provider.
  */
 export class PlaybackManager {
   private readonly registry: PlaybackRegistry;
@@ -51,11 +66,24 @@ export class PlaybackManager {
   private readonly bus = new PlaybackEventBus<PlaybackSnapshot>();
   private readonly onTrackPlayed?: (track: PlayableTrack) => void;
   private readonly resolveFullTrack?: (track: PlayableTrack) => Promise<PlayableTrack>;
+  private readonly resolveNonYouTubeTrack?: (
+    track: PlayableTrack,
+    excludeProviders: readonly string[],
+  ) => Promise<PlayableTrack | null>;
+  private readonly resolveYouTubeFallback?: (
+    track: PlayableTrack,
+  ) => Promise<PlayableTrack | null>;
+  private readonly verifyPlayableSource?: (
+    track: PlayableTrack,
+  ) => Promise<{ playable: boolean; reason?: string }>;
 
   private activeAdapter: PlaybackAdapter | null = null;
   private activeAdapterUnsub: (() => void) | null = null;
   private sessionToken = 0;
   private attemptedSourceIds = new Set<string>();
+  private attemptedProviderIds = new Set<string>();
+  private hasTriedLiveNonYouTubeLookup = false;
+  private hasTriedYouTubeFallback = false;
   private lastAutoPlayRequested = false;
   private lastStartPositionSec = 0;
 
@@ -79,6 +107,9 @@ export class PlaybackManager {
     this.volume = Math.min(Math.max(options.initialVolume ?? 0.78, 0), 1);
     this.onTrackPlayed = options.onTrackPlayed;
     this.resolveFullTrack = options.resolveFullTrack;
+    this.resolveNonYouTubeTrack = options.resolveNonYouTubeTrack;
+    this.resolveYouTubeFallback = options.resolveYouTubeFallback;
+    this.verifyPlayableSource = options.verifyPlayableSource;
 
     if (options.initialQueue && options.initialQueue.length > 0) {
       this.queue.setQueue(options.initialQueue, options.initialIndex ?? 0, {
@@ -497,9 +528,7 @@ export class PlaybackManager {
       ...(currentAsAlternate.id !== alternate.id ? [currentAsAlternate] : []),
     ];
 
-    const altIsPreview =
-      alternate.isPreviewStream === true ||
-      (alternate.providerId === 'itunes' && alternate.playbackType === 'direct-audio');
+    const altIsPreview = alternate.isPreviewStream === true;
 
     return {
       ...current,
@@ -522,7 +551,63 @@ export class PlaybackManager {
     };
   }
 
-  private findNextEligibleAlternate(track: PlayableTrack): TrackAlternateSource | null {
+  private toAlternateSource(track: PlayableTrack): TrackAlternateSource {
+    return {
+      id: track.id,
+      providerId:
+        track.musicProviderId ??
+        (track.providerId === 'internet-archive'
+          ? 'archive'
+          : track.providerId === 'placeholder'
+            ? 'mock'
+            : track.providerId),
+      providerTrackId: track.providerTrackId ?? track.id,
+      sourceUrl: track.sourceUrl,
+      streamUrl: track.streamUrl ?? null,
+      embedUrl: track.embedUrl ?? null,
+      playbackType:
+        track.playbackMethod === 'placeholder' ? 'mock-demo' : track.playbackMethod,
+      availability:
+        track.availabilityStatus === 'placeholder' ? 'mock' : track.availabilityStatus,
+      ...(track.isPreviewOnly ? { isPreviewStream: true } : {}),
+    };
+  }
+
+  private mergeResolvedTrackWithCurrent(
+    current: PlayableTrack,
+    resolved: PlayableTrack,
+  ): PlayableTrack {
+    const currentAlt = this.toAlternateSource(current);
+    const mergedAltsMap = new Map<string, TrackAlternateSource>();
+    for (const alt of resolved.alternateSources ?? []) {
+      if (alt.id !== resolved.id) mergedAltsMap.set(alt.id, alt);
+    }
+    for (const alt of current.alternateSources ?? []) {
+      if (alt.id !== resolved.id && !mergedAltsMap.has(alt.id)) {
+        mergedAltsMap.set(alt.id, alt);
+      }
+    }
+    if (currentAlt.id !== resolved.id && !mergedAltsMap.has(currentAlt.id)) {
+      mergedAltsMap.set(currentAlt.id, currentAlt);
+    }
+    const sortedAlts = Array.from(mergedAltsMap.values()).sort(
+      (a, b) => scorePlaybackSourcePriority(b) - scorePlaybackSourcePriority(a),
+    );
+    return {
+      ...resolved,
+      title: current.title || resolved.title,
+      artist: current.artist || resolved.artist,
+      album: current.album && current.album !== 'Single' ? current.album : resolved.album,
+      artworkUrl: current.artworkUrl ?? resolved.artworkUrl,
+      durationSec: current.durationSec > 0 ? current.durationSec : resolved.durationSec,
+      alternateSources: sortedAlts,
+    };
+  }
+
+  private findNextEligibleAlternate(
+    track: PlayableTrack,
+    options?: { readonly nonYouTubeOnly?: boolean },
+  ): TrackAlternateSource | null {
     const alternates = track.alternateSources ?? [];
     if (alternates.length === 0) return null;
 
@@ -532,6 +617,8 @@ export class PlaybackManager {
 
     for (const candidate of sorted) {
       if (this.attemptedSourceIds.has(candidate.id)) continue;
+      if (options?.nonYouTubeOnly && isYouTubePlaybackSource(candidate)) continue;
+      if (candidate.isPreviewStream === true) continue;
       if (
         candidate.availability === 'unavailable' ||
         candidate.availability === 'region-restricted' ||
@@ -561,17 +648,116 @@ export class PlaybackManager {
     const current = this.queue.getCurrentTrack();
     if (!current) return false;
 
-    const nextAlternate = this.findNextEligibleAlternate(current);
-    if (!nextAlternate) return false;
+    // Stage 1: Try any remaining eligible NON-YouTube alternate source first
+    const nonYouTubeAlternate = this.findNextEligibleAlternate(current, {
+      nonYouTubeOnly: true,
+    });
+    if (nonYouTubeAlternate) {
+      const fallbackTrack = this.buildTrackFromAlternateSource(
+        current,
+        nonYouTubeAlternate,
+      );
+      this.queue.replaceCurrentTrack(fallbackTrack);
+      await this.loadCurrentTrack(
+        this.lastAutoPlayRequested,
+        this.lastStartPositionSec,
+        true,
+      );
+      return true;
+    }
 
-    const fallbackTrack = this.buildTrackFromAlternateSource(current, nextAlternate);
-    this.queue.replaceCurrentTrack(fallbackTrack);
-    await this.loadCurrentTrack(
-      this.lastAutoPlayRequested,
-      this.lastStartPositionSec,
-      true,
-    );
-    return true;
+    // Stage 2: Query live non-YouTube providers before ever touching YouTube
+    if (!this.hasTriedLiveNonYouTubeLookup && this.resolveNonYouTubeTrack) {
+      this.hasTriedLiveNonYouTubeLookup = true;
+      try {
+        const excluded = Array.from(this.attemptedProviderIds);
+        const resolvedNonYt = await this.resolveNonYouTubeTrack(current, excluded);
+        if (expectedSession !== this.sessionToken) return false;
+        if (
+          resolvedNonYt &&
+          !isYouTubePlaybackSource(resolvedNonYt) &&
+          !this.attemptedSourceIds.has(resolvedNonYt.id) &&
+          validateTrackIdentityMatch(
+            {
+              title: current.title,
+              artist: current.artist,
+              durationSec: current.durationSec,
+              isPreviewStream: current.isPreviewOnly,
+              providerId: current.musicProviderId ?? current.providerId,
+            },
+            {
+              title: resolvedNonYt.title,
+              artist: resolvedNonYt.artist,
+              durationSec: resolvedNonYt.durationSec,
+              isPreviewStream: resolvedNonYt.isPreviewOnly,
+              providerId: resolvedNonYt.musicProviderId ?? resolvedNonYt.providerId,
+            },
+          ).matches
+        ) {
+          const merged = this.mergeResolvedTrackWithCurrent(current, resolvedNonYt);
+          this.queue.replaceCurrentTrack(merged);
+          await this.loadCurrentTrack(
+            this.lastAutoPlayRequested,
+            this.lastStartPositionSec,
+            true,
+          );
+          return true;
+        }
+      } catch {
+        if (expectedSession !== this.sessionToken) return false;
+      }
+    }
+
+    // Stage 3: All non-YouTube options failed -> check remaining alternates (including YouTube)
+    const anyAlternate = this.findNextEligibleAlternate(current);
+    if (anyAlternate) {
+      const fallbackTrack = this.buildTrackFromAlternateSource(current, anyAlternate);
+      this.queue.replaceCurrentTrack(fallbackTrack);
+      await this.loadCurrentTrack(
+        this.lastAutoPlayRequested,
+        this.lastStartPositionSec,
+        true,
+      );
+      return true;
+    }
+
+    // Stage 4: Final fallback -> search YouTube only after all non-YouTube providers failed
+    if (!this.hasTriedYouTubeFallback && this.resolveYouTubeFallback) {
+      this.hasTriedYouTubeFallback = true;
+      try {
+        const ytFallback = await this.resolveYouTubeFallback(current);
+        if (expectedSession !== this.sessionToken) return false;
+        if (
+          ytFallback &&
+          !this.attemptedSourceIds.has(ytFallback.id) &&
+          validateTrackIdentityMatch(
+            {
+              title: current.title,
+              artist: current.artist,
+              durationSec: current.durationSec,
+            },
+            {
+              title: ytFallback.title,
+              artist: ytFallback.artist,
+              durationSec: ytFallback.durationSec,
+            },
+          ).matches
+        ) {
+          const merged = this.mergeResolvedTrackWithCurrent(current, ytFallback);
+          this.queue.replaceCurrentTrack(merged);
+          await this.loadCurrentTrack(
+            this.lastAutoPlayRequested,
+            this.lastStartPositionSec,
+            true,
+          );
+          return true;
+        }
+      } catch {
+        if (expectedSession !== this.sessionToken) return false;
+      }
+    }
+
+    return false;
   }
 
   async dispose(): Promise<void> {
@@ -590,8 +776,10 @@ export class PlaybackManager {
 
     if (!isFallbackAttempt) {
       this.attemptedSourceIds.clear();
+      this.attemptedProviderIds.clear();
+      this.hasTriedLiveNonYouTubeLookup = false;
+      this.hasTriedYouTubeFallback = false;
     }
-    this.attemptedSourceIds.add(track.id);
     this.lastAutoPlayRequested = autoPlay;
     this.lastStartPositionSec = Math.max(0, startPositionSec);
 
@@ -599,11 +787,60 @@ export class PlaybackManager {
     await this.stopAndCleanupActiveAdapter();
     if (mySession !== this.sessionToken) return;
 
+    // Non-YouTube-First pre-load promotion:
+    // If initial track starts on YouTube while eligible non-YouTube sources exist
+    // (either in alternateSources or via live non-YouTube lookup), promote non-YouTube first.
+    if (!isFallbackAttempt && isYouTubePlaybackSource(track)) {
+      const nonYtAlt = this.findNextEligibleAlternate(track, {
+        nonYouTubeOnly: true,
+      });
+      if (nonYtAlt) {
+        track = this.buildTrackFromAlternateSource(track, nonYtAlt);
+        this.queue.replaceCurrentTrack(track);
+      } else if (this.resolveNonYouTubeTrack) {
+        this.error = null;
+        this.activeEmbed = null;
+        this.status = 'loading';
+        this.positionSec = Math.max(0, startPositionSec);
+        this.durationSec = track.durationSec || 0;
+        this.emitSnapshot();
+
+        this.hasTriedLiveNonYouTubeLookup = true;
+        try {
+          const resolvedNonYt = await this.resolveNonYouTubeTrack(track, ['youtube']);
+          if (mySession !== this.sessionToken) return;
+          if (
+            resolvedNonYt &&
+            !isYouTubePlaybackSource(resolvedNonYt) &&
+            validateTrackIdentityMatch(
+              {
+                title: track.title,
+                artist: track.artist,
+                durationSec: track.durationSec,
+              },
+              {
+                title: resolvedNonYt.title,
+                artist: resolvedNonYt.artist,
+                durationSec: resolvedNonYt.durationSec,
+                isPreviewStream: resolvedNonYt.isPreviewOnly,
+                providerId: resolvedNonYt.musicProviderId ?? resolvedNonYt.providerId,
+              },
+            ).matches
+          ) {
+            track = this.mergeResolvedTrackWithCurrent(track, resolvedNonYt);
+            this.queue.replaceCurrentTrack(track);
+          }
+        } catch {
+          if (mySession !== this.sessionToken) return;
+        }
+      }
+    }
+
+    // Upgrade any legacy preview-only track via non-YouTube full-length lookup first
     const needsPreviewUpgrade =
       !isFallbackAttempt &&
       Boolean(this.resolveFullTrack) &&
-      (track.isPreviewOnly === true ||
-        (track.providerId === 'itunes' && track.playbackMethod === 'direct-audio'));
+      track.isPreviewOnly === true;
 
     if (needsPreviewUpgrade && this.resolveFullTrack) {
       this.error = null;
@@ -618,15 +855,39 @@ export class PlaybackManager {
         if (mySession !== this.sessionToken) return;
         if (
           resolved &&
+          !resolved.isPreviewOnly &&
+          !isYouTubePlaybackSource(resolved) &&
           (resolved.id !== track.id || resolved.playbackMethod !== track.playbackMethod)
         ) {
           this.queue.replaceCurrentTrack(resolved);
           track = resolved;
-          this.attemptedSourceIds.add(track.id);
         }
       } catch {
         if (mySession !== this.sessionToken) return;
       }
+    }
+
+    this.attemptedSourceIds.add(track.id);
+    this.attemptedProviderIds.add(
+      (track.musicProviderId ?? track.providerId).toLowerCase(),
+    );
+
+    // Never play 30-second preview clips; automatically fall back to full-length sources
+    if (track.isPreviewOnly === true) {
+      if (await this.attemptAutomaticFallback(mySession)) {
+        return;
+      }
+      this.status = 'error';
+      this.capabilities = UNAVAILABLE_CAPABILITIES;
+      this.error = createPlaybackError({
+        code: 'UNAVAILABLE_TRACK',
+        message: `No full-length playable audio source is currently available for "${track.title}".`,
+        providerId: track.providerId,
+        retryable: false,
+        externalUrl: validateSafeExternalPlaybackUrl(track.sourceUrl),
+      });
+      this.emitSnapshot();
+      return;
     }
 
     this.error = null;
@@ -642,12 +903,9 @@ export class PlaybackManager {
       this.onTrackPlayed?.(track);
     }
 
-    // 1. Unavailable / region-restricted handling — attempt silent fallback first
+    // 1. Unavailable / region-restricted handling — attempt full non-YouTube -> YouTube fallback chain
     if (this.playbackMode === 'unavailable') {
-      const nextAlt = this.findNextEligibleAlternate(track);
-      if (nextAlt) {
-        this.queue.replaceCurrentTrack(this.buildTrackFromAlternateSource(track, nextAlt));
-        await this.loadCurrentTrack(autoPlay, startPositionSec, true);
+      if (await this.attemptAutomaticFallback(mySession)) {
         return;
       }
 
@@ -657,8 +915,8 @@ export class PlaybackManager {
         code: 'UNAVAILABLE_TRACK',
         message:
           track.availabilityStatus === 'region-restricted'
-            ? 'This track is not available in your region.'
-            : 'Unable to play this track right now.',
+            ? `"${track.title}" is not available in your region and no alternative stream was found.`
+            : `No playable audio source is currently available for "${track.title}".`,
         providerId: track.providerId,
         retryable: false,
         externalUrl: validateSafeExternalPlaybackUrl(track.sourceUrl),
@@ -667,12 +925,9 @@ export class PlaybackManager {
       return;
     }
 
-    // 2. External-link-only handling — prefer playable alternate if available
+    // 2. External-link-only handling — prefer any playable non-YouTube or YouTube fallback first
     if (this.playbackMode === 'external-link') {
-      const nextAlt = this.findNextEligibleAlternate(track);
-      if (nextAlt) {
-        this.queue.replaceCurrentTrack(this.buildTrackFromAlternateSource(track, nextAlt));
-        await this.loadCurrentTrack(autoPlay, startPositionSec, true);
+      if (await this.attemptAutomaticFallback(mySession)) {
         return;
       }
 
@@ -681,7 +936,9 @@ export class PlaybackManager {
       this.capabilities = EXTERNAL_ONLY_CAPABILITIES;
       this.error = createPlaybackError({
         code: 'EXTERNAL_ONLY',
-        message: 'Playback for this track is only available on an external page.',
+        message: safeExternal
+          ? `No direct audio stream is available for "${track.title}". Open the external source to listen.`
+          : `No playable audio source was found for "${track.title}".`,
         providerId: track.providerId,
         retryable: false,
         externalUrl: safeExternal,
@@ -693,10 +950,7 @@ export class PlaybackManager {
     // 3. Resolve matching adapter via PlaybackRegistry — fallback if unsupported
     const adapter = this.registry.resolveForTrack(track);
     if (!adapter) {
-      const nextAlt = this.findNextEligibleAlternate(track);
-      if (nextAlt) {
-        this.queue.replaceCurrentTrack(this.buildTrackFromAlternateSource(track, nextAlt));
-        await this.loadCurrentTrack(autoPlay, startPositionSec, true);
+      if (await this.attemptAutomaticFallback(mySession)) {
         return;
       }
 
@@ -704,13 +958,53 @@ export class PlaybackManager {
       this.capabilities = UNAVAILABLE_CAPABILITIES;
       this.error = createPlaybackError({
         code: 'UNSUPPORTED_PROVIDER',
-        message: 'Playback is currently unsupported for this track.',
+        message: `No playable audio source is currently supported for "${track.title}".`,
         providerId: track.providerId,
         retryable: false,
         externalUrl: validateSafeExternalPlaybackUrl(track.sourceUrl),
       });
       this.emitSnapshot();
       return;
+    }
+
+    // 4. Verify actual direct-audio accessibility before starting playback if verifier is provided
+    if (
+      track.playbackMethod === 'direct-audio' &&
+      track.streamUrl &&
+      this.verifyPlayableSource
+    ) {
+      this.status = 'loading';
+      this.capabilities = adapter.getCapabilities(track);
+      this.emitSnapshot();
+
+      try {
+        const verification = await this.verifyPlayableSource(track);
+        if (mySession !== this.sessionToken) return;
+        if (!verification.playable) {
+          recordClientEvent('warn', 'playback_error', verification.reason ?? 'Source unreachable', {
+            providerId: track.providerId,
+            trackId: track.id,
+          });
+          if (await this.attemptAutomaticFallback(mySession)) {
+            return;
+          }
+          this.status = 'error';
+          this.capabilities = UNAVAILABLE_CAPABILITIES;
+          this.error = createPlaybackError({
+            code: 'UNAVAILABLE_TRACK',
+            message:
+              verification.reason ||
+              `Unable to find a working playback source for "${track.title}".`,
+            providerId: track.providerId,
+            retryable: true,
+            externalUrl: validateSafeExternalPlaybackUrl(track.sourceUrl),
+          });
+          this.emitSnapshot();
+          return;
+        }
+      } catch {
+        if (mySession !== this.sessionToken) return;
+      }
     }
 
     this.activeAdapter = adapter;
@@ -751,7 +1045,7 @@ export class PlaybackManager {
           message:
             err instanceof Error
               ? err.message
-              : 'Unable to initialize playback for this track.',
+              : `Unable to initialize playback for "${track.title}".`,
           providerId: track.providerId,
           retryable: true,
           externalUrl: validateSafeExternalPlaybackUrl(track.sourceUrl),
@@ -817,15 +1111,19 @@ export class PlaybackManager {
     this.syncMediaSessionPlaybackState();
     this.emitSnapshot();
 
-    // Schedule seamless async failover on runtime playback failures when an eligible
-    // unattempted alternate source exists for the same canonical recording.
+    // Schedule seamless async failover on runtime playback failures when any eligible
+    // unattempted source (non-YouTube first, then live lookup, then YouTube fallback) exists.
     if (
       error.code !== 'AUTOPLAY_BLOCKED' &&
       error.code !== 'EXTERNAL_ONLY' &&
       errorSession === this.sessionToken
     ) {
       const current = this.queue.getCurrentTrack();
-      if (current && this.findNextEligibleAlternate(current)) {
+      const hasFallbackPath =
+        Boolean(current && this.findNextEligibleAlternate(current)) ||
+        (!this.hasTriedLiveNonYouTubeLookup && Boolean(this.resolveNonYouTubeTrack)) ||
+        (!this.hasTriedYouTubeFallback && Boolean(this.resolveYouTubeFallback));
+      if (hasFallbackPath) {
         queueMicrotask(() => {
           if (errorSession === this.sessionToken && this.status === 'error') {
             void this.attemptAutomaticFallback(errorSession);

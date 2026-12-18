@@ -62,7 +62,6 @@ const KNOWN_REAL_PROVIDERS = new Set<MusicProviderId>([
   'openverse',
   'wikimedia',
   'ccmixter',
-  'itunes',
   'radiobrowser',
   'jamendo',
   'youtube',
