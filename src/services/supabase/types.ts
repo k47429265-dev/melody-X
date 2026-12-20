@@ -113,6 +113,41 @@ export interface ListeningHistoryRow {
   readonly provider_track_id: string;
   readonly played_at: string;
   readonly duration_played: number;
+  readonly title?: string | null;
+  readonly artist?: string | null;
+  readonly album?: string | null;
+  readonly artwork_url?: string | null;
+  readonly genre?: string | null;
+  readonly total_duration_sec?: number | null;
+  readonly completed?: boolean;
+  readonly skipped?: boolean;
+}
+
+export interface AffinityScoreEntry {
+  readonly name: string;
+  readonly score: number;
+  readonly count: number;
+}
+
+export interface UserMusicPreferencesRow {
+  readonly user_id: string;
+  readonly top_artists: readonly AffinityScoreEntry[];
+  readonly top_genres: readonly AffinityScoreEntry[];
+  readonly replayed_track_ids: readonly string[];
+  readonly skipped_track_ids: readonly string[];
+  readonly skip_counts: Readonly<Record<string, number>>;
+  readonly total_listens: number;
+  readonly total_skips: number;
+  readonly updated_at: string;
+}
+
+export interface RecommendationCacheRow {
+  readonly user_id: string;
+  readonly feed_items: readonly Record<string, unknown>[];
+  readonly profile_signature: string;
+  readonly is_discovery_fallback: boolean;
+  readonly generated_at: string;
+  readonly expires_at: string;
 }
 
 export interface UserPreferencesRow {
@@ -135,6 +170,10 @@ export interface ListeningHistoryEntry {
   readonly artist?: string;
   readonly album?: string;
   readonly artworkUrl?: string | null;
+  readonly genre?: string;
+  readonly totalDurationSec?: number;
+  readonly completed?: boolean;
+  readonly skipped?: boolean;
 }
 
 export interface CloudPlaylistWithTracks {

@@ -36,12 +36,16 @@ export function getMeaningfulListenThresholdSec(trackDurationSec: number): numbe
 
 export interface ListeningTrackerHooks {
   readonly onRecordLocal: (entry: ListeningHistoryEntry) => void;
+  readonly onUpdateLocal?: (entry: ListeningHistoryEntry) => void;
   readonly onRecordPlaybackEvent?: (event: RecordedPlaybackEvent) => void;
+  readonly onBatchFlushed?: (userId: string) => void;
   readonly isTrackingEnabled?: () => boolean;
   readonly getAuthenticatedUserId: () => string | null;
 }
 
 interface ActiveTrackSession {
+  readonly sessionId: string;
+  readonly historyEntryId: string;
   readonly track: PlayableTrack;
   readonly startedAt: string;
   lastPositionSec: number;
@@ -50,10 +54,17 @@ interface ActiveTrackSession {
   recorded: boolean;
   completedRecorded: boolean;
   failureRecorded: boolean;
+  skipRecorded: boolean;
+  endedOnce: boolean;
+}
+
+function createSessionId(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 /**
  * Tracks active playback progress against the meaningful-listen threshold,
+ * excludes pauses/buffering/seek jumps, prevents duplicate writes on re-renders,
  * emits accurate completed/meaningful/skipped/failed playback outcome events,
  * and batches cloud listening_history writes to prevent excessive DB traffic.
  */
@@ -77,7 +88,7 @@ export class ListeningHistoryTracker {
   ): void {
     if (!this.isEnabled()) return;
     this.hooks?.onRecordPlaybackEvent?.({
-      id: `evt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      id: createSessionId('evt'),
       trackId: active.track.id,
       title: active.track.title,
       artist: active.track.artist,
@@ -86,13 +97,77 @@ export class ListeningHistoryTracker {
       providerId: active.track.musicProviderId ?? active.track.providerId,
       outcome,
       durationPlayedSec: Math.max(0, Math.round(active.accumulatedSec)),
-      trackDurationSec: Math.max(0, Math.round(active.durationSec || active.track.durationSec || 0)),
+      trackDurationSec: Math.max(
+        0,
+        Math.round(active.durationSec || active.track.durationSec || 0),
+      ),
       timestamp: new Date().toISOString(),
     });
   }
 
+  private buildHistoryEntry(
+    active: ActiveTrackSession,
+    options?: { completed?: boolean; skipped?: boolean },
+  ): ListeningHistoryEntry {
+    const ref = parseProviderEntityRef(active.track.id, active.track.providerId);
+    const totalDuration = Math.max(
+      0,
+      Math.round(active.durationSec || active.track.durationSec || 0),
+    );
+    return {
+      id: active.historyEntryId,
+      trackId: active.track.id,
+      providerId: active.track.musicProviderId ?? active.track.providerId ?? ref.providerId,
+      providerTrackId: active.track.providerTrackId ?? ref.providerEntityId,
+      playedAt: active.startedAt,
+      durationPlayed: Math.max(1, Math.round(active.accumulatedSec)),
+      title: active.track.title,
+      artist: active.track.artist,
+      album: active.track.album,
+      artworkUrl: active.track.artworkUrl,
+      genre: active.track.genre || 'Uncategorized',
+      totalDurationSec: totalDuration > 0 ? totalDuration : undefined,
+      completed: Boolean(options?.completed ?? active.completedRecorded),
+      skipped: Boolean(options?.skipped ?? false),
+    };
+  }
+
+  private createFreshSession(
+    track: PlayableTrack,
+    positionSec: number,
+    durationSec: number,
+  ): ActiveTrackSession {
+    return {
+      sessionId: createSessionId('sess'),
+      historyEntryId: createSessionId('hist'),
+      track,
+      startedAt: new Date().toISOString(),
+      lastPositionSec: Math.max(0, positionSec),
+      accumulatedSec: 0,
+      durationSec: durationSec > 0 ? durationSec : track.durationSec,
+      recorded: false,
+      completedRecorded: false,
+      failureRecorded: false,
+      skipRecorded: false,
+      endedOnce: false,
+    };
+  }
+
+  private finalizePreviousSessionAsSkippedIfNeeded(prev: ActiveTrackSession | null): void {
+    if (
+      prev &&
+      !prev.recorded &&
+      !prev.failureRecorded &&
+      !prev.skipRecorded &&
+      prev.accumulatedSec >= 1
+    ) {
+      prev.skipRecorded = true;
+      this.emitPlaybackEvent(prev, 'skipped');
+    }
+  }
+
   /**
-   * Called on PlaybackManager state updates (playing/paused/ended/error/position ticks).
+   * Called on PlaybackManager state updates (playing/paused/buffering/ended/error/position ticks).
    */
   observePlayback(params: {
     track: PlayableTrack | null;
@@ -109,34 +184,27 @@ export class ListeningHistoryTracker {
     }
 
     if (!track) {
-      if (this.session && !this.session.recorded && !this.session.failureRecorded && this.session.accumulatedSec >= 1) {
-        this.emitPlaybackEvent(this.session, 'skipped');
-      }
+      this.finalizePreviousSessionAsSkippedIfNeeded(this.session);
       this.session = null;
       return null;
     }
 
     // Track changed — finalize prior session accurately as skipped if switched early
     if (!this.session || this.session.track.id !== track.id) {
-      if (
-        this.session &&
-        !this.session.recorded &&
-        !this.session.failureRecorded &&
-        this.session.accumulatedSec >= 1
-      ) {
-        this.emitPlaybackEvent(this.session, 'skipped');
-      }
+      this.finalizePreviousSessionAsSkippedIfNeeded(this.session);
+      this.session = this.createFreshSession(track, positionSec, durationSec);
+      return null;
+    }
 
-      this.session = {
-        track,
-        startedAt: new Date().toISOString(),
-        lastPositionSec: Math.max(0, positionSec),
-        accumulatedSec: 0,
-        durationSec: durationSec > 0 ? durationSec : track.durationSec,
-        recorded: false,
-        completedRecorded: false,
-        failureRecorded: false,
-      };
+    // Handle explicit replay of the same track (e.g. repeat-one restarting near 0s)
+    const restartedAfterEnd = this.session.endedOnce && isPlaying && positionSec <= 3;
+    const replayedFromStart =
+      (this.session.recorded || this.session.completedRecorded) &&
+      isPlaying &&
+      this.session.lastPositionSec > 15 &&
+      positionSec <= 3;
+    if (restartedAfterEnd || replayedFromStart) {
+      this.session = this.createFreshSession(track, positionSec, durationSec);
       return null;
     }
 
@@ -151,16 +219,30 @@ export class ListeningHistoryTracker {
       return null;
     }
 
+    // Ignore buffering/loading states so stalled time is never counted as active playback
+    if (status === 'loading' || status === 'buffering') {
+      return null;
+    }
+
     // Completed playback event
     if (status === 'ended' && !this.session.completedRecorded) {
       this.session.completedRecorded = true;
+      this.session.endedOnce = true;
       if (this.session.accumulatedSec >= 3) {
         this.emitPlaybackEvent(this.session, 'completed');
       }
       if (!this.session.recorded && this.session.accumulatedSec >= MIN_SHORT_TRACK_THRESHOLD_SEC) {
         this.session.recorded = true;
-        return this.commitSessionEntry(this.session, false);
+        return this.commitSessionEntry(this.session, false, true);
       }
+      if (this.session.recorded) {
+        return this.updateSessionEntry(this.session, true);
+      }
+      return null;
+    }
+
+    if (status === 'ended') {
+      this.session.endedOnce = true;
       return null;
     }
 
@@ -169,14 +251,15 @@ export class ListeningHistoryTracker {
       return null;
     }
 
-    // Count realistic forward playback delta (ignore manual seek jumps > 5s)
+    // Count realistic forward playback delta (ignore manual seek jumps > 5s and backward seeks)
     const delta = positionSec - this.session.lastPositionSec;
     if (delta > 0 && delta <= 5) {
       this.session.accumulatedSec += delta;
     }
     this.session.lastPositionSec = Math.max(0, positionSec);
 
-    const effectiveDuration = this.session.durationSec > 0 ? this.session.durationSec : track.durationSec;
+    const effectiveDuration =
+      this.session.durationSec > 0 ? this.session.durationSec : track.durationSec;
 
     // Detect near-complete playback (>= 90% of track)
     if (
@@ -187,6 +270,9 @@ export class ListeningHistoryTracker {
     ) {
       this.session.completedRecorded = true;
       this.emitPlaybackEvent(this.session, 'completed');
+      if (this.session.recorded) {
+        return this.updateSessionEntry(this.session, true);
+      }
     }
 
     if (this.session.recorded) {
@@ -197,7 +283,11 @@ export class ListeningHistoryTracker {
 
     if (this.session.accumulatedSec >= threshold) {
       this.session.recorded = true;
-      return this.commitSessionEntry(this.session, !this.session.completedRecorded);
+      return this.commitSessionEntry(
+        this.session,
+        !this.session.completedRecorded,
+        this.session.completedRecorded,
+      );
     }
 
     return null;
@@ -206,20 +296,9 @@ export class ListeningHistoryTracker {
   private commitSessionEntry(
     active: ActiveTrackSession,
     emitMeaningfulEvent = true,
+    completed = false,
   ): ListeningHistoryEntry {
-    const ref = parseProviderEntityRef(active.track.id, active.track.providerId);
-    const entry: ListeningHistoryEntry = {
-      id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      trackId: active.track.id,
-      providerId: active.track.musicProviderId ?? active.track.providerId ?? ref.providerId,
-      providerTrackId: active.track.providerTrackId ?? ref.providerEntityId,
-      playedAt: active.startedAt,
-      durationPlayed: Math.max(1, Math.round(active.accumulatedSec)),
-      title: active.track.title,
-      artist: active.track.artist,
-      album: active.track.album,
-      artworkUrl: active.track.artworkUrl,
-    };
+    const entry = this.buildHistoryEntry(active, { completed, skipped: false });
 
     if (emitMeaningfulEvent) {
       this.emitPlaybackEvent(active, 'meaningful');
@@ -229,7 +308,12 @@ export class ListeningHistoryTracker {
 
     const userId = this.hooks?.getAuthenticatedUserId() ?? null;
     if (userId) {
-      this.pendingCloudBatch.push(entry);
+      const existingIdx = this.pendingCloudBatch.findIndex((item) => item.id === entry.id);
+      if (existingIdx !== -1) {
+        this.pendingCloudBatch[existingIdx] = entry;
+      } else {
+        this.pendingCloudBatch.push(entry);
+      }
       if (this.pendingCloudBatch.length >= HISTORY_BATCH_SIZE) {
         void this.flushCloudBatch(userId);
       } else {
@@ -238,6 +322,25 @@ export class ListeningHistoryTracker {
     }
 
     return entry;
+  }
+
+  private updateSessionEntry(
+    active: ActiveTrackSession,
+    completed: boolean,
+  ): ListeningHistoryEntry {
+    const updated = this.buildHistoryEntry(active, { completed, skipped: false });
+    if (this.hooks?.onUpdateLocal) {
+      this.hooks.onUpdateLocal(updated);
+    } else {
+      this.hooks?.onRecordLocal(updated);
+    }
+
+    const pendingIdx = this.pendingCloudBatch.findIndex((item) => item.id === updated.id);
+    if (pendingIdx !== -1) {
+      this.pendingCloudBatch[pendingIdx] = updated;
+    }
+
+    return updated;
   }
 
   private scheduleFlush(userId: string): void {
@@ -263,6 +366,7 @@ export class ListeningHistoryTracker {
 
     try {
       await insertListeningHistoryBatch(userId, batch);
+      this.hooks?.onBatchFlushed?.(userId);
       return batch.length;
     } catch (err) {
       const normalized = normalizeSupabaseError(err);

@@ -109,8 +109,32 @@ export const useAuthStore = create<AuthState>((set, get) => {
     onRecordLocal: (entry) => {
       useLibraryStore.getState().recordListeningEntry(entry);
     },
+    onUpdateLocal: (entry) => {
+      useLibraryStore.getState().recordListeningEntry(entry);
+    },
     onRecordPlaybackEvent: (event) => {
       useLibraryStore.getState().recordPlaybackEvent(event);
+    },
+    onBatchFlushed: (userId) => {
+      const lib = useLibraryStore.getState();
+      const pers = usePersonalizationStore.getState();
+      void import('../../services/recommendations/RecommendationEngine').then(
+        ({ computeUserMusicPreferences }) =>
+          import('../../services/supabase/personalizationDb').then(
+            ({ upsertUserMusicPreferences }) => {
+              const prefs = computeUserMusicPreferences({
+                listeningHistory: lib.listeningHistory,
+                playbackEvents: lib.playbackEvents,
+                catalogTracks: pers.discoveredTracks,
+                favoriteTrackIds: lib.favoriteTrackIds,
+                followedArtistIds: lib.followedArtistIds,
+                userPlaylists: lib.userPlaylists,
+                preferredGenres: pers.preferredGenres,
+              });
+              void upsertUserMusicPreferences(userId, prefs);
+            },
+          ),
+      );
     },
     isTrackingEnabled: () =>
       usePersonalizationStore.getState().listeningHistoryEnabled,

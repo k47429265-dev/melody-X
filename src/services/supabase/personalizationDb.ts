@@ -5,7 +5,12 @@ import type {
   SmartPlaylistDefinition,
 } from '../personalization/personalizationStore';
 import type { Playlist } from '../../core/types/music';
-import type { ListeningHistoryEntry } from './types';
+import type {
+  AffinityScoreEntry,
+  ListeningHistoryEntry,
+  RecommendationCacheRow,
+  UserMusicPreferencesRow,
+} from './types';
 import type { RecordedPlaybackEvent } from '../stats/ListeningStatsEngine';
 
 /**
@@ -168,6 +173,106 @@ export interface PersonalDataExportPayload {
     readonly playbackEvents: readonly RecordedPlaybackEvent[];
     readonly recentSearches: readonly string[];
   };
+}
+
+export interface UserMusicPreferencesPayload {
+  readonly topArtists: readonly AffinityScoreEntry[];
+  readonly topGenres: readonly AffinityScoreEntry[];
+  readonly replayedTrackIds: readonly string[];
+  readonly skippedTrackIds: readonly string[];
+  readonly skipCounts: Readonly<Record<string, number>>;
+  readonly totalListens: number;
+  readonly totalSkips: number;
+}
+
+export async function fetchUserMusicPreferences(
+  userId: string,
+): Promise<UserMusicPreferencesRow | null> {
+  const client = getSupabaseClient();
+  if (!client || !userId) return null;
+
+  const { data, error } = await client
+    .from('user_music_preferences')
+    .select(
+      'user_id, top_artists, top_genres, replayed_track_ids, skipped_track_ids, skip_counts, total_listens, total_skips, updated_at',
+    )
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  if (error || !data) return null;
+  return data as UserMusicPreferencesRow;
+}
+
+export async function upsertUserMusicPreferences(
+  userId: string,
+  prefs: UserMusicPreferencesPayload,
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client || !userId) return false;
+
+  const { error } = await client.from('user_music_preferences').upsert(
+    {
+      user_id: userId,
+      top_artists: prefs.topArtists.slice(0, 25),
+      top_genres: prefs.topGenres.slice(0, 20),
+      replayed_track_ids: prefs.replayedTrackIds.slice(0, 80),
+      skipped_track_ids: prefs.skippedTrackIds.slice(0, 120),
+      skip_counts: prefs.skipCounts,
+      total_listens: Math.max(0, Math.round(prefs.totalListens)),
+      total_skips: Math.max(0, Math.round(prefs.totalSkips)),
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'user_id' },
+  );
+  return !error;
+}
+
+export async function fetchRecommendationCache(
+  userId: string,
+): Promise<RecommendationCacheRow | null> {
+  const client = getSupabaseClient();
+  if (!client || !userId) return null;
+
+  const { data, error } = await client
+    .from('recommendation_cache')
+    .select(
+      'user_id, feed_items, profile_signature, is_discovery_fallback, generated_at, expires_at',
+    )
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  if (error || !data) return null;
+  return data as RecommendationCacheRow;
+}
+
+export async function upsertRecommendationCache(
+  userId: string,
+  payload: {
+    readonly feedItems: readonly Record<string, unknown>[];
+    readonly profileSignature: string;
+    readonly isDiscoveryFallback: boolean;
+    readonly ttlMinutes?: number;
+  },
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client || !userId) return false;
+
+  const now = new Date();
+  const ttlMs = Math.max(5, Math.min(180, payload.ttlMinutes ?? 30)) * 60_000;
+  const expiresAt = new Date(now.getTime() + ttlMs);
+
+  const { error } = await client.from('recommendation_cache').upsert(
+    {
+      user_id: userId,
+      feed_items: payload.feedItems.slice(0, 40),
+      profile_signature: payload.profileSignature.slice(0, 256),
+      is_discovery_fallback: Boolean(payload.isDiscoveryFallback),
+      generated_at: now.toISOString(),
+      expires_at: expiresAt.toISOString(),
+    },
+    { onConflict: 'user_id' },
+  );
+  return !error;
 }
 
 export function buildPersonalDataExportJson(input: {

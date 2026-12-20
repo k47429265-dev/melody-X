@@ -345,7 +345,20 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   recordListeningEntry: (entry) => {
     set((state) => {
-      const listeningHistory = [entry, ...state.listeningHistory].slice(0, 100);
+      const existingIdx = state.listeningHistory.findIndex((item) => item.id === entry.id);
+      const listeningHistory =
+        existingIdx !== -1
+          ? state.listeningHistory.map((item) =>
+              item.id === entry.id
+                ? {
+                    ...item,
+                    ...entry,
+                    durationPlayed: Math.max(item.durationPlayed, entry.durationPlayed),
+                    completed: Boolean(item.completed || entry.completed),
+                  }
+                : item,
+            )
+          : [entry, ...state.listeningHistory].slice(0, 100);
       const recentlyPlayedTrackIds = dedupeStringIds([
         entry.trackId,
         ...state.recentlyPlayedTrackIds.filter((id) => id !== entry.trackId),

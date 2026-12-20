@@ -610,13 +610,36 @@ export async function removeCloudFollowedArtist(
 // Listening History
 // ---------------------------------------------------------------------------
 
+const EXTENDED_HISTORY_SELECT =
+  'id, user_id, track_id, provider_id, provider_track_id, played_at, duration_played, title, artist, album, artwork_url, genre, total_duration_sec, completed, skipped';
+const BASE_HISTORY_SELECT =
+  'id, user_id, track_id, provider_id, provider_track_id, played_at, duration_played';
+
+function isMissingColumnError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = (error as { code?: string }).code;
+  const message = String((error as { message?: string }).message ?? '');
+  return code === '42703' || code === 'PGRST204' || /column .* does not exist/i.test(message);
+}
+
+function sanitizeHistoryArtworkUrl(raw: string | null | undefined): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed) || (trimmed.startsWith('/') && !trimmed.startsWith('//'))) {
+    return trimmed.slice(0, 1024);
+  }
+  return null;
+}
+
 export async function insertListeningHistoryBatch(
   userId: string,
   entries: readonly ListeningHistoryEntry[],
 ): Promise<void> {
   if (entries.length === 0) return;
   const client = requireClient();
-  const rows = entries.map((entry) => {
+
+  const extendedRows = entries.map((entry) => {
     const ref = parseProviderEntityRef(entry.trackId, String(entry.providerId));
     return {
       user_id: userId,
@@ -625,13 +648,42 @@ export async function insertListeningHistoryBatch(
       provider_track_id: entry.providerTrackId || ref.providerEntityId,
       played_at: entry.playedAt,
       duration_played: Math.max(0, Math.round(entry.durationPlayed)),
+      title: entry.title ? entry.title.slice(0, 300) : null,
+      artist: entry.artist ? entry.artist.slice(0, 200) : null,
+      album: entry.album ? entry.album.slice(0, 200) : null,
+      artwork_url: sanitizeHistoryArtworkUrl(entry.artworkUrl),
+      genre: entry.genre ? entry.genre.slice(0, 80) : null,
+      total_duration_sec:
+        typeof entry.totalDurationSec === 'number' && Number.isFinite(entry.totalDurationSec)
+          ? Math.max(0, Math.round(entry.totalDurationSec))
+          : null,
+      completed: Boolean(entry.completed),
+      skipped: Boolean(entry.skipped),
     };
   });
 
-  const { error } = await client.from('listening_history').insert(rows);
-  if (error) {
-    throw normalizeSupabaseError(error, 'Unable to sync listening history.');
+  const { error } = await client.from('listening_history').insert(extendedRows);
+  if (!error) return;
+
+  // Backward compatibility if the latest migration hasn't been applied yet
+  if (isMissingColumnError(error)) {
+    const baseRows = entries.map((entry) => {
+      const ref = parseProviderEntityRef(entry.trackId, String(entry.providerId));
+      return {
+        user_id: userId,
+        track_id: entry.trackId,
+        provider_id: String(entry.providerId || ref.providerId),
+        provider_track_id: entry.providerTrackId || ref.providerEntityId,
+        played_at: entry.playedAt,
+        duration_played: Math.max(0, Math.round(entry.durationPlayed)),
+      };
+    });
+    const fallback = await client.from('listening_history').insert(baseRows);
+    if (!fallback.error) return;
+    throw normalizeSupabaseError(fallback.error, 'Unable to sync listening history.');
   }
+
+  throw normalizeSupabaseError(error, 'Unable to sync listening history.');
 }
 
 export async function fetchListeningHistoryPage(
@@ -639,14 +691,25 @@ export async function fetchListeningHistoryPage(
   options?: { limit?: number; offset?: number },
 ): Promise<readonly ListeningHistoryRow[]> {
   const client = requireClient();
-  const safeLimit = Math.min(Math.max(1, Math.floor(options?.limit ?? 50)), 100);
+  const safeLimit = Math.min(Math.max(1, Math.floor(options?.limit ?? 40)), 100);
   const safeOffset = Math.max(0, Math.floor(options?.offset ?? 0));
-  const { data, error } = await client
+  let { data, error } = await client
     .from('listening_history')
-    .select('id, user_id, track_id, provider_id, provider_track_id, played_at, duration_played')
+    .select(EXTENDED_HISTORY_SELECT)
     .eq('user_id', userId)
     .order('played_at', { ascending: false })
     .range(safeOffset, safeOffset + safeLimit - 1);
+
+  if (error && isMissingColumnError(error)) {
+    const fallback = await client
+      .from('listening_history')
+      .select(BASE_HISTORY_SELECT)
+      .eq('user_id', userId)
+      .order('played_at', { ascending: false })
+      .range(safeOffset, safeOffset + safeLimit - 1);
+    data = fallback.data as typeof data;
+    error = fallback.error;
+  }
 
   if (error) {
     throw normalizeSupabaseError(error, 'Unable to load listening history.');
@@ -738,10 +801,10 @@ export async function fetchFullCloudLibrary(
       .order('created_at', { ascending: false }),
     client
       .from('listening_history')
-      .select('id, user_id, track_id, provider_id, provider_track_id, played_at, duration_played')
+      .select(EXTENDED_HISTORY_SELECT)
       .eq('user_id', userId)
       .order('played_at', { ascending: false })
-      .limit(100),
+      .limit(60),
     client
       .from('user_preferences')
       .select('user_id, theme, autoplay, default_volume, preferred_providers, updated_at')
@@ -749,10 +812,23 @@ export async function fetchFullCloudLibrary(
       .maybeSingle(),
   ]);
 
+  let resolvedHistoryData = historyRes.data as ListeningHistoryRow[] | null;
+  let resolvedHistoryError = historyRes.error;
+  if (resolvedHistoryError && isMissingColumnError(resolvedHistoryError)) {
+    const fallbackHistory = await client
+      .from('listening_history')
+      .select(BASE_HISTORY_SELECT)
+      .eq('user_id', userId)
+      .order('played_at', { ascending: false })
+      .limit(60);
+    resolvedHistoryData = fallbackHistory.data as ListeningHistoryRow[] | null;
+    resolvedHistoryError = fallbackHistory.error;
+  }
+
   if (favoritesRes.error) throw normalizeSupabaseError(favoritesRes.error, 'Unable to load cloud favorites.');
   if (albumsRes.error) throw normalizeSupabaseError(albumsRes.error, 'Unable to load saved albums.');
   if (artistsRes.error) throw normalizeSupabaseError(artistsRes.error, 'Unable to load followed artists.');
-  if (historyRes.error) throw normalizeSupabaseError(historyRes.error, 'Unable to load listening history.');
+  if (resolvedHistoryError) throw normalizeSupabaseError(resolvedHistoryError, 'Unable to load listening history.');
   if (prefsRes.error) throw normalizeSupabaseError(prefsRes.error, 'Unable to load user preferences.');
 
   return {
@@ -760,7 +836,7 @@ export async function fetchFullCloudLibrary(
     favorites: (favoritesRes.data as FavoriteRow[] | null) ?? [],
     savedAlbums: (albumsRes.data as SavedAlbumRow[] | null) ?? [],
     followedArtists: (artistsRes.data as FollowedArtistRow[] | null) ?? [],
-    listeningHistory: (historyRes.data as ListeningHistoryRow[] | null) ?? [],
+    listeningHistory: resolvedHistoryData ?? [],
     preferences: (prefsRes.data as UserPreferencesRow | null) ?? null,
   };
 }

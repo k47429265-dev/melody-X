@@ -195,6 +195,16 @@ export function mergeCloudAndLocalLibrary(
       providerTrackId: row.provider_track_id,
       playedAt: row.played_at,
       durationPlayed: row.duration_played,
+      ...(row.title ? { title: row.title } : {}),
+      ...(row.artist ? { artist: row.artist } : {}),
+      ...(row.album ? { album: row.album } : {}),
+      ...(row.artwork_url !== undefined ? { artworkUrl: row.artwork_url } : {}),
+      ...(row.genre ? { genre: row.genre } : {}),
+      ...(typeof row.total_duration_sec === 'number'
+        ? { totalDurationSec: row.total_duration_sec }
+        : {}),
+      ...(typeof row.completed === 'boolean' ? { completed: row.completed } : {}),
+      ...(typeof row.skipped === 'boolean' ? { skipped: row.skipped } : {}),
     });
   }
   for (const entry of local.listeningHistory) {
@@ -209,6 +219,11 @@ export function mergeCloudAndLocalLibrary(
         artist: entry.artist ?? existing.artist,
         album: entry.album ?? existing.album,
         artworkUrl: entry.artworkUrl ?? existing.artworkUrl,
+        genre: entry.genre ?? existing.genre,
+        totalDurationSec: entry.totalDurationSec ?? existing.totalDurationSec,
+        completed: Boolean(entry.completed || existing.completed),
+        skipped: Boolean(entry.skipped || existing.skipped),
+        durationPlayed: Math.max(entry.durationPlayed, existing.durationPlayed),
       });
     }
   }
