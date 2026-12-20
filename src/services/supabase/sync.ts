@@ -97,6 +97,13 @@ export function mergeCloudAndLocalLibrary(
       .map((t) => t.track_id);
     const dedupedTrackIds = Array.from(new Set(sortedTrackIds));
 
+    const existingLocal = local.userPlaylists.find(
+      (item) =>
+        item.id === p.id ||
+        (Boolean(p.source) &&
+          item.source === p.source &&
+          item.sourcePlaylistId === p.source_playlist_id),
+    );
     mergedPlaylistMap.set(p.id, {
       id: p.id,
       name: p.name,
@@ -106,6 +113,13 @@ export function mergeCloudAndLocalLibrary(
       isPublic: p.is_public,
       cloudSyncState: 'synced',
       trackIds: dedupedTrackIds,
+      source: p.source ?? existingLocal?.source ?? null,
+      sourcePlaylistId: p.source_playlist_id ?? existingLocal?.sourcePlaylistId ?? null,
+      sourceUrl: p.source_url ?? existingLocal?.sourceUrl ?? null,
+      sourceOwnerName: p.source_owner_name ?? existingLocal?.sourceOwnerName ?? null,
+      importedAt: p.imported_at ?? existingLocal?.importedAt ?? null,
+      importStatus: p.import_status ?? existingLocal?.importStatus ?? null,
+      importedTracks: existingLocal?.importedTracks,
       createdAt: p.created_at,
       updatedAt: p.updated_at,
     });

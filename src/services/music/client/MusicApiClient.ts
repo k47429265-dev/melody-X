@@ -498,11 +498,15 @@ export const musicApiClient = {
     return parseApiJsonResponse(response, 'Spotify auth status');
   },
 
-  async getSpotifyAuthUrl(): Promise<{
+  async getSpotifyAuthUrl(purpose: 'full' | 'import' = 'full'): Promise<{
     readonly url: string;
     readonly callbackUrl: string;
   }> {
-    const response = await fetch(buildApiUrl('/api/auth/url').toString(), {
+    const endpoint = buildApiUrl('/api/auth/url');
+    if (purpose === 'import') {
+      endpoint.searchParams.set('purpose', 'import');
+    }
+    const response = await fetch(endpoint.toString(), {
       method: 'GET',
       credentials: 'include',
       headers: { Accept: 'application/json' },
@@ -617,5 +621,147 @@ export const musicApiClient = {
       },
     );
     return parseApiJsonResponse(response, 'Spotify playlist details');
+  },
+
+  async getSpotifyPlaylistTracksPage(
+    playlistId: string,
+    options?: { offset?: number; limit?: number; signal?: AbortSignal },
+  ): Promise<
+    import('../providers/spotify/SpotifyProvider').NormalizedSpotifyPlaylistTracksPage
+  > {
+    const url = buildApiUrl(
+      `/api/spotify/playlists/${encodeURIComponent(playlistId.trim())}/tracks`,
+    );
+    if (options?.offset !== undefined) {
+      url.searchParams.set('offset', String(options.offset));
+    }
+    if (options?.limit !== undefined) {
+      url.searchParams.set('limit', String(options.limit));
+    }
+    const response = await fetch(url.toString(), {
+      method: 'GET',
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+      signal: options?.signal,
+    });
+    return parseApiJsonResponse(response, 'Spotify playlist tracks');
+  },
+
+  async getGoogleAuthStatus(signal?: AbortSignal): Promise<{
+    readonly connected: boolean;
+    readonly configured: boolean;
+    readonly callbackUrl: string;
+    readonly user: {
+      readonly id: string;
+      readonly displayName: string;
+      readonly channelHandle: string | null;
+      readonly avatarUrl: string | null;
+    } | null;
+  }> {
+    const response = await fetch(buildApiUrl('/api/auth/google/status').toString(), {
+      method: 'GET',
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+      signal,
+    });
+    return parseApiJsonResponse(response, 'Google YouTube auth status');
+  },
+
+  async getGoogleAuthUrl(): Promise<{
+    readonly url: string;
+    readonly callbackUrl: string;
+  }> {
+    const response = await fetch(buildApiUrl('/api/auth/google/url').toString(), {
+      method: 'GET',
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+    });
+    return parseApiJsonResponse(response, 'Google authorization URL');
+  },
+
+  async logoutGoogle(): Promise<void> {
+    const response = await fetch(buildApiUrl('/api/auth/google/logout').toString(), {
+      method: 'POST',
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+    });
+    await parseApiJsonResponse<{ ok: boolean }>(response, 'Google disconnect');
+  },
+
+  async getUserYouTubePlaylistsPage(options?: {
+    pageToken?: string;
+    maxResults?: number;
+    signal?: AbortSignal;
+  }): Promise<
+    import('../providers/youtube/YouTubePlaylistClient').NormalizedYouTubePlaylistPage & {
+      readonly user?: {
+        readonly id: string;
+        readonly displayName: string;
+        readonly channelHandle: string | null;
+        readonly avatarUrl: string | null;
+      };
+    }
+  > {
+    const url = buildApiUrl('/api/youtube/playlists');
+    if (options?.pageToken) {
+      url.searchParams.set('pageToken', options.pageToken);
+    }
+    if (options?.maxResults) {
+      url.searchParams.set('maxResults', String(options.maxResults));
+    }
+    const response = await fetch(url.toString(), {
+      method: 'GET',
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+      signal: options?.signal,
+    });
+    return parseApiJsonResponse(response, 'YouTube playlists');
+  },
+
+  async getYouTubePlaylistItemsPage(
+    playlistId: string,
+    options?: { pageToken?: string; maxResults?: number; signal?: AbortSignal },
+  ): Promise<
+    import('../providers/youtube/YouTubePlaylistClient').NormalizedYouTubePlaylistItemsPage
+  > {
+    const url = buildApiUrl(
+      `/api/youtube/playlists/${encodeURIComponent(playlistId.trim())}/items`,
+    );
+    if (options?.pageToken) {
+      url.searchParams.set('pageToken', options.pageToken);
+    }
+    if (options?.maxResults) {
+      url.searchParams.set('maxResults', String(options.maxResults));
+    }
+    const response = await fetch(url.toString(), {
+      method: 'GET',
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+      signal: options?.signal,
+    });
+    return parseApiJsonResponse(response, 'YouTube playlist items');
+  },
+
+  async matchImportTracks(params: {
+    tracks: readonly import('../../import/TrackMatchingEngine').ImportTrackInput[];
+    allowYouTubeFallback?: boolean;
+    signal?: AbortSignal;
+  }): Promise<{
+    readonly results: readonly import('../../import/TrackMatchingEngine').ImportTrackMatchResult[];
+  }> {
+    const response = await fetch(buildApiUrl('/api/import/match').toString(), {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        tracks: params.tracks,
+        allowYouTubeFallback: params.allowYouTubeFallback !== false,
+      }),
+      signal: params.signal,
+    });
+    return parseApiJsonResponse(response, 'Playlist track matching');
   },
 };

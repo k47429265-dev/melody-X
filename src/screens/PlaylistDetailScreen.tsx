@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
+  Check,
   CheckSquare,
   Copy,
   Download,
@@ -12,6 +14,7 @@ import {
   Pencil,
   Play,
   Plus,
+  RefreshCw,
   Shuffle,
   Square,
   Trash2,
@@ -41,6 +44,11 @@ import {
   exportPlaylistToJson,
   exportPlaylistToM3u,
 } from '../services/playlists/PlaylistPortability';
+import {
+  approveNeedsReviewTrack,
+  retryImportedTrackMatch,
+} from '../services/import/PlaylistImportService';
+import type { ImportedTrackRecord } from '../core/types/music';
 
 interface PlaylistDetailScreenProps {
   playlistId: string;
@@ -97,6 +105,7 @@ export function PlaylistDetailScreen({ playlistId }: PlaylistDetailScreenProps) 
   const [sortBy, setSortBy] = useState<PlaylistSortOption>('custom');
   const [bulkSelectMode, setBulkSelectMode] = useState(false);
   const [selectedTrackIds, setSelectedTrackIds] = useState<string[]>([]);
+  const [retryingPositions, setRetryingPositions] = useState<Set<number>>(new Set());
 
   const playlist = userPlaylists.find((p) => p.id === playlistId);
 
@@ -251,6 +260,16 @@ export function PlaylistDetailScreen({ playlistId }: PlaylistDetailScreenProps) 
               ·
             </span>
             <span>{formatTotalDuration(totalSec)}</span>
+            {playlist.source && (
+              <>
+                <span aria-hidden="true" className="mx-2">
+                  ·
+                </span>
+                <span>
+                  Imported from {playlist.source === 'spotify' ? 'Spotify' : 'YouTube'}
+                </span>
+              </>
+            )}
           </p>
 
           <div className="flex flex-wrap items-center gap-2 pt-2">
@@ -562,6 +581,109 @@ export function PlaylistDetailScreen({ playlistId }: PlaylistDetailScreenProps) 
           </div>
         )}
       </section>
+
+      {/* Imported Playlist Unmatched / Needs Review / Duplicate Items */}
+      {(() => {
+        const pendingItems = (playlist.importedTracks ?? []).filter(
+          (item) =>
+            item.matchStatus === 'unmatched' ||
+            item.matchStatus === 'needs_review' ||
+            item.matchStatus === 'duplicate',
+        );
+        if (pendingItems.length === 0) return null;
+
+        const handleRetryItem = async (item: ImportedTrackRecord) => {
+          setRetryingPositions((prev) => new Set(prev).add(item.position));
+          try {
+            await retryImportedTrackMatch(playlist.id, item);
+          } finally {
+            setRetryingPositions((prev) => {
+              const next = new Set(prev);
+              next.delete(item.position);
+              return next;
+            });
+          }
+        };
+
+        return (
+          <section className="space-y-4">
+            <SectionHeader
+              title="Unmatched & Review"
+              subtitle="Items from the original imported playlist that were skipped, duplicated, or need confirmation"
+            />
+            <div className="divide-y divide-[var(--border-subtle)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
+              {pendingItems.map((item) => {
+                const isRetrying = retryingPositions.has(item.position);
+                return (
+                  <div
+                    key={`${item.position}:${item.sourceTrackId}`}
+                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                  >
+                    <div className="flex min-w-0 flex-1 items-start gap-3">
+                      <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-[var(--text-muted)]" />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
+                            {item.title}
+                          </p>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                              item.matchStatus === 'needs_review'
+                                ? 'bg-amber-500/15 text-amber-300'
+                                : item.matchStatus === 'duplicate'
+                                  ? 'bg-sky-500/15 text-sky-300'
+                                  : 'bg-rose-500/15 text-rose-300'
+                            }`}
+                          >
+                            {item.matchStatus === 'needs_review'
+                              ? 'Needs review'
+                              : item.matchStatus === 'duplicate'
+                                ? 'Duplicate'
+                                : 'Unmatched'}
+                          </span>
+                        </div>
+                        <p className="truncate text-[12px] text-[var(--text-secondary)]">
+                          {item.artist || 'Unknown Artist'}
+                          {item.durationSec ? ` · ${formatDuration(item.durationSec)}` : ''}
+                        </p>
+                        {item.matchReason && (
+                          <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                            {item.matchReason}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {item.matchStatus === 'needs_review' && item.matchedTrackId && (
+                        <button
+                          type="button"
+                          onClick={() => void approveNeedsReviewTrack(playlist.id, item)}
+                          className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--accent-soft)] px-3 text-[11px] font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-ink)]"
+                        >
+                          <Check className="h-3 w-3" />
+                          <span>Add Match</span>
+                        </button>
+                      )}
+                      {item.matchStatus !== 'duplicate' && (
+                        <button
+                          type="button"
+                          disabled={isRetrying}
+                          onClick={() => void handleRetryItem(item)}
+                          className="inline-flex h-8 items-center gap-1 rounded-full border border-[var(--border-subtle)] px-3 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-elevated)] disabled:opacity-50"
+                        >
+                          <RefreshCw className={`h-3 w-3 ${isRetrying ? 'animate-spin' : ''}`} />
+                          <span>{isRetrying ? 'Retrying...' : 'Retry Matching'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Inline Add Tracks Panel (for User Playlists) */}
       {isOwned && showAddTracks && (

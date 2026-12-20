@@ -9,6 +9,11 @@ export const SPOTIFY_TOKEN_URL = 'https://accounts.spotify.com/api/token';
 export const SPOTIFY_ME_URL = 'https://api.spotify.com/v1/me';
 export const SPOTIFY_PLAYER_PLAY_URL = 'https://api.spotify.com/v1/me/player/play';
 
+export const SPOTIFY_IMPORT_SCOPES = [
+  'playlist-read-private',
+  'playlist-read-collaborative',
+].join(' ');
+
 export const SPOTIFY_SCOPES = [
   'streaming',
   'user-read-email',
@@ -249,12 +254,16 @@ export async function getValidSpotifySession(
   }
 }
 
-export function buildSpotifyAuthorizeUrl(clientId: string, state: string): string {
+export function buildSpotifyAuthorizeUrl(
+  clientId: string,
+  state: string,
+  purpose: 'full' | 'import' = 'full',
+): string {
   const params = new URLSearchParams({
     client_id: clientId,
     response_type: 'code',
     redirect_uri: getSpotifyRedirectUri(),
-    scope: SPOTIFY_SCOPES,
+    scope: purpose === 'import' ? SPOTIFY_IMPORT_SCOPES : SPOTIFY_SCOPES,
     state,
     show_dialog: 'true',
   });

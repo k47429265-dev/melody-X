@@ -19,7 +19,11 @@
       "destination": "/api"
     },
     {
-      "source": "/((?!api/|auth/callback|assets/|src/assets/|favicon\\.ico|manifest\\.webmanifest|robots\\.txt).*)",
+      "source": "/auth/google/callback(.*)",
+      "destination": "/api"
+    },
+    {
+      "source": "/((?!api/|auth/callback|auth/google/callback|assets/|src/assets/|favicon\\.ico|manifest\\.webmanifest|robots\\.txt).*)",
       "destination": "/index.html"
     }
   ],

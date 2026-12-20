@@ -22,7 +22,10 @@ export function normalizeVercelRequestUrl(req: IncomingMessage): string {
     (currentUrl.startsWith('/api/') && !currentUrl.startsWith('/api/index')) ||
     currentUrl === '/auth/callback' ||
     currentUrl.startsWith('/auth/callback?') ||
-    currentUrl.startsWith('/auth/callback/')
+    currentUrl.startsWith('/auth/callback/') ||
+    currentUrl === '/auth/google/callback' ||
+    currentUrl.startsWith('/auth/google/callback?') ||
+    currentUrl.startsWith('/auth/google/callback/')
   ) {
     return currentUrl;
   }
@@ -36,7 +39,11 @@ export function normalizeVercelRequestUrl(req: IncomingMessage): string {
       req.headers['x-invoke-path']) ||
     '';
 
-  if (headerOriginal.startsWith('/api/') || headerOriginal.startsWith('/auth/callback')) {
+  if (
+    headerOriginal.startsWith('/api/') ||
+    headerOriginal.startsWith('/auth/callback') ||
+    headerOriginal.startsWith('/auth/google/callback')
+  ) {
     const qIdx = currentUrl.indexOf('?');
     if (!headerOriginal.includes('?') && qIdx !== -1) {
       return `${headerOriginal}${currentUrl.slice(qIdx)}`;

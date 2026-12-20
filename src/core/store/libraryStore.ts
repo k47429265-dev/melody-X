@@ -1,5 +1,10 @@
 import { create } from 'zustand';
-import type { Playlist } from '../types/music';
+import type {
+  ImportedTrackRecord,
+  ImportSourceProvider,
+  Playlist,
+  PlaylistImportState,
+} from '../types/music';
 import { getStorageAdapter } from './storage';
 import {
   getActiveCloudUserId,
@@ -184,6 +189,25 @@ export interface LibraryState extends PersistedLibrary {
     initialTrackIds?: string[],
     isPublic?: boolean,
   ) => Playlist;
+  upsertImportedPlaylist: (input: {
+    id?: string;
+    name: string;
+    description: string;
+    artworkUrl: string | null;
+    source: ImportSourceProvider;
+    sourcePlaylistId: string;
+    sourceUrl: string | null;
+    sourceOwnerName: string | null;
+    importedAt: string;
+    importStatus: PlaylistImportState;
+    trackIds: readonly string[];
+    importedTracks: readonly ImportedTrackRecord[];
+    cloudSyncState?: 'local' | 'synced' | 'pending';
+  }) => Playlist;
+  updateImportedTrackMatch: (
+    playlistId: string,
+    updatedRecord: ImportedTrackRecord,
+  ) => void;
   updatePlaylist: (
     playlistId: string,
     name: string,
@@ -478,6 +502,97 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     }
 
     return newPlaylist;
+  },
+
+  upsertImportedPlaylist: (input) => {
+    const isSignedIn = Boolean(getActiveCloudUserId());
+    const now = new Date().toISOString();
+    const dedupedTracks = dedupeStringIds(input.trackIds);
+    const existing = get().userPlaylists.find(
+      (pl) =>
+        (input.id && pl.id === input.id) ||
+        (pl.source === input.source && pl.sourcePlaylistId === input.sourcePlaylistId),
+    );
+
+    const savedPlaylist: Playlist = {
+      id:
+        input.id ||
+        existing?.id ||
+        (isSignedIn
+          ? generatePlaylistUuid()
+          : `imp-pl-${input.source}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`),
+      name: input.name.trim() || existing?.name || 'Imported Playlist',
+      description: input.description.trim(),
+      ownerMode: isSignedIn ? 'account' : 'guest',
+      artworkUrl: input.artworkUrl ?? existing?.artworkUrl ?? null,
+      isPublic: existing?.isPublic ?? false,
+      cloudSyncState:
+        input.cloudSyncState ?? (isSignedIn ? 'synced' : 'local'),
+      trackIds: dedupedTracks,
+      source: input.source,
+      sourcePlaylistId: input.sourcePlaylistId,
+      sourceUrl: input.sourceUrl,
+      sourceOwnerName: input.sourceOwnerName,
+      importedAt: input.importedAt,
+      importStatus: input.importStatus,
+      importedTracks: [...input.importedTracks],
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    };
+
+    set((state) => {
+      const existsById = state.userPlaylists.some(
+        (pl) =>
+          pl.id === savedPlaylist.id ||
+          (pl.source === input.source &&
+            pl.sourcePlaylistId === input.sourcePlaylistId),
+      );
+      const userPlaylists = existsById
+        ? state.userPlaylists.map((pl) =>
+            pl.id === savedPlaylist.id ||
+            (pl.source === input.source &&
+              pl.sourcePlaylistId === input.sourcePlaylistId)
+              ? savedPlaylist
+              : pl,
+          )
+        : [savedPlaylist, ...state.userPlaylists];
+      const next = { ...state, userPlaylists };
+      persistLibrary(extractPersisted(next));
+      return { userPlaylists };
+    });
+
+    return savedPlaylist;
+  },
+
+  updateImportedTrackMatch: (playlistId, updatedRecord) => {
+    const now = new Date().toISOString();
+    set((state) => {
+      const userPlaylists = state.userPlaylists.map((pl) => {
+        if (pl.id !== playlistId) return pl;
+        const importedTracks = (pl.importedTracks ?? []).map((item) =>
+          item.position === updatedRecord.position ? updatedRecord : item,
+        );
+        const nextTrackIds =
+          updatedRecord.matchStatus === 'matched' && updatedRecord.matchedTrackId
+            ? dedupeStringIds([...pl.trackIds, updatedRecord.matchedTrackId])
+            : pl.trackIds;
+        const hasPending = importedTracks.some(
+          (item) =>
+            item.matchStatus === 'unmatched' ||
+            item.matchStatus === 'needs_review',
+        );
+        return {
+          ...pl,
+          trackIds: nextTrackIds,
+          importedTracks,
+          importStatus: hasPending ? ('partial' as const) : ('completed' as const),
+          updatedAt: now,
+        };
+      });
+      const next = { ...state, userPlaylists };
+      persistLibrary(extractPersisted(next));
+      return { userPlaylists };
+    });
   },
 
   updatePlaylist: (playlistId, name, description, isPublic) => {

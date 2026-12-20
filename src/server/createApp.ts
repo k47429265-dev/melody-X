@@ -39,6 +39,31 @@ import {
   validateAuthorizedDirectAudioUrl,
 } from '../services/playback/MediaUrlValidator.ts';
 import {
+  matchImportedTrack,
+  type ImportTrackInput,
+} from '../services/import/TrackMatchingEngine.ts';
+import {
+  fetchUserYouTubePlaylistsPage,
+  fetchYouTubePlaylistItemsPage,
+  isValidYouTubePlaylistId,
+} from '../services/music/providers/youtube/YouTubePlaylistClient.ts';
+import {
+  buildGoogleAuthorizeUrl,
+  consumeGoogleOAuthState,
+  createGoogleOAuthState,
+  deleteGoogleSession,
+  exchangeGoogleCodeForSession,
+  getGoogleRedirectUri,
+  getGoogleSessionCookieOptions,
+  getGoogleStateCookieOptions,
+  getValidGoogleSession,
+  GOOGLE_SESSION_COOKIE_NAME,
+  GOOGLE_SESSION_TTL_MS,
+  GOOGLE_STATE_COOKIE_NAME,
+  renderGoogleOAuthCallbackHtml,
+  revokeGoogleToken,
+} from './googleOAuth.ts';
+import {
   buildSpotifyAuthorizeUrl,
   consumeOAuthState,
   createOAuthState,
@@ -381,6 +406,73 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     }
   });
 
+  // Google / YouTube Data API v3 OAuth callback MUST be registered before /api CORS middleware
+  app.get(['/auth/google/callback', '/auth/google/callback/'], async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const oauthError = typeof req.query['error'] === 'string' ? req.query['error'] : undefined;
+    const code = typeof req.query['code'] === 'string' ? req.query['code'] : undefined;
+    const state = typeof req.query['state'] === 'string' ? req.query['state'] : undefined;
+    const stateNonce = req.cookies?.[GOOGLE_STATE_COOKIE_NAME] as string | undefined;
+
+    res.clearCookie(GOOGLE_STATE_COOKIE_NAME, getGoogleStateCookieOptions());
+
+    if (oauthError || !code || !consumeGoogleOAuthState(state, stateNonce)) {
+      res
+        .status(400)
+        .type('html')
+        .send(
+          renderGoogleOAuthCallbackHtml(
+            false,
+            oauthError || 'Invalid or expired Google authorization state.',
+          ),
+        );
+      return;
+    }
+
+    const clientId = process.env['GOOGLE_CLIENT_ID']?.trim();
+    const clientSecret = process.env['GOOGLE_CLIENT_SECRET']?.trim();
+    if (!clientId || !clientSecret) {
+      res
+        .status(500)
+        .type('html')
+        .send(
+          renderGoogleOAuthCallbackHtml(
+            false,
+            'GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are not configured on the server.',
+          ),
+        );
+      return;
+    }
+
+    try {
+      const session = await exchangeGoogleCodeForSession({
+        code,
+        clientId,
+        clientSecret,
+        fetchFn: oauthFetchFn,
+      });
+
+      res.cookie(GOOGLE_SESSION_COOKIE_NAME, session.sessionId, {
+        ...getGoogleSessionCookieOptions(),
+        maxAge: GOOGLE_SESSION_TTL_MS,
+      });
+      res.status(200).type('html').send(renderGoogleOAuthCallbackHtml(true));
+    } catch (err) {
+      serverLogger.warn('provider_failure', 'Google OAuth code exchange failed', {
+        error: err instanceof Error ? err.message : 'Unknown error',
+      });
+      res
+        .status(500)
+        .type('html')
+        .send(
+          renderGoogleOAuthCallbackHtml(
+            false,
+            err instanceof Error ? err.message : 'Google token exchange failed.',
+          ),
+        );
+    }
+  });
+
   // Strict CORS, Cache-Control, and latency metrics for all /api/* routes
   app.use('/api', (req, res, next) => {
     const startMs = Date.now();
@@ -436,7 +528,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   app.get(
     ['/api/auth/url', '/api/auth/spotify/url'],
     createRateLimitMiddleware(detailLimiter, 'spotify-auth'),
-    (_req, res) => {
+    (req, res) => {
       const clientId = process.env['SPOTIFY_CLIENT_ID']?.trim();
       const clientSecret = process.env['SPOTIFY_CLIENT_SECRET']?.trim();
       if (!clientId || !clientSecret) {
@@ -451,6 +543,12 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         return;
       }
 
+      const purposeParam =
+        typeof req.query.purpose === 'string' &&
+        req.query.purpose.trim().toLowerCase() === 'import'
+          ? 'import'
+          : 'full';
+
       const { state, nonce } = createOAuthState();
       res.cookie(STATE_COOKIE_NAME, nonce, {
         ...getStateCookieOptions(),
@@ -458,7 +556,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       });
 
       res.json({
-        url: buildSpotifyAuthorizeUrl(clientId, state),
+        url: buildSpotifyAuthorizeUrl(clientId, state, purposeParam),
         callbackUrl: getSpotifyRedirectUri(),
       });
     },
@@ -686,8 +784,59 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       }
 
       try {
-        const playlists = await spotifyProvider.getUserPlaylists(session.accessToken);
-        res.json({ playlists, user: session.user });
+        const fetchAll = req.query.all !== 'false';
+        const offset = parseBoundedInt(req.query.offset, 0, 0, 1000);
+        const limit = parseBoundedInt(req.query.limit, 50, 1, 50);
+        const playlists = await spotifyProvider.getUserPlaylists(
+          session.accessToken,
+          limit,
+          undefined,
+          { fetchAll, offset, maxItems: 200 },
+        );
+        res.json({ playlists, user: session.user, total: playlists.length });
+      } catch (error) {
+        sendSafeError(res, error);
+      }
+    },
+  );
+
+  app.get(
+    '/api/spotify/playlists/:id/tracks',
+    createRateLimitMiddleware(detailLimiter, 'spotify-playlists'),
+    async (req, res) => {
+      const rawParam = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+      const playlistId = extractSpotifyPlaylistId(rawParam);
+      if (!playlistId) {
+        res.status(400).json({
+          error: {
+            code: 'INVALID_QUERY',
+            message: 'Invalid Spotify Playlist ID or URL.',
+          },
+        });
+        return;
+      }
+
+      const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+      const session = await getValidSpotifySession(sid, oauthFetchFn);
+      if (!session) {
+        res.status(401).json({
+          error: {
+            code: 'UNAUTHORIZED',
+            message: 'Connect your Spotify account to import Spotify playlists.',
+          },
+        });
+        return;
+      }
+
+      try {
+        const offset = parseBoundedInt(req.query.offset, 0, 0, 5000);
+        const limit = parseBoundedInt(req.query.limit, 100, 1, 100);
+        const page = await spotifyProvider.getPlaylistTracksPage(playlistId, {
+          accessToken: session.accessToken,
+          offset,
+          limit,
+        });
+        res.json(page);
       } catch (error) {
         sendSafeError(res, error);
       }
@@ -726,6 +875,281 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           return;
         }
         res.json({ playlist });
+      } catch (error) {
+        sendSafeError(res, error);
+      }
+    },
+  );
+
+  // Google / YouTube Data API v3 OAuth & Playlist Import routes
+  app.get(
+    '/api/auth/google/url',
+    createRateLimitMiddleware(detailLimiter, 'google-auth'),
+    (_req, res) => {
+      const clientId = process.env['GOOGLE_CLIENT_ID']?.trim();
+      const clientSecret = process.env['GOOGLE_CLIENT_SECRET']?.trim();
+      if (!clientId || !clientSecret) {
+        res.status(503).json({
+          error: {
+            code: 'PROVIDER_NOT_CONFIGURED',
+            message:
+              'Google YouTube import requires GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET on the server.',
+          },
+          callbackUrl: getGoogleRedirectUri(),
+        });
+        return;
+      }
+
+      const { state, nonce } = createGoogleOAuthState();
+      res.cookie(GOOGLE_STATE_COOKIE_NAME, nonce, {
+        ...getGoogleStateCookieOptions(),
+        maxAge: 10 * 60 * 1000,
+      });
+
+      res.json({
+        url: buildGoogleAuthorizeUrl(clientId, state),
+        callbackUrl: getGoogleRedirectUri(),
+      });
+    },
+  );
+
+  app.get(
+    '/api/auth/google/status',
+    createRateLimitMiddleware(detailLimiter, 'google-auth'),
+    async (req, res) => {
+      const sid = req.cookies?.[GOOGLE_SESSION_COOKIE_NAME] as string | undefined;
+      const session = await getValidGoogleSession(sid, oauthFetchFn);
+      const configured = Boolean(
+        process.env['GOOGLE_CLIENT_ID']?.trim() &&
+          process.env['GOOGLE_CLIENT_SECRET']?.trim(),
+      );
+
+      res.json({
+        connected: Boolean(session),
+        configured,
+        callbackUrl: getGoogleRedirectUri(),
+        user: session ? session.user : null,
+      });
+    },
+  );
+
+  app.post(
+    '/api/auth/google/logout',
+    createRateLimitMiddleware(detailLimiter, 'google-auth'),
+    async (req, res) => {
+      if (!isAllowedOAuthMutationOrigin(req.headers.origin, allowedOrigins)) {
+        res.status(403).json({
+          error: {
+            code: 'FORBIDDEN_ORIGIN',
+            message: 'Origin mismatch on Google logout request.',
+          },
+        });
+        return;
+      }
+      const sid = req.cookies?.[GOOGLE_SESSION_COOKIE_NAME] as string | undefined;
+      const session = await getValidGoogleSession(sid, oauthFetchFn);
+      if (session) {
+        await revokeGoogleToken(
+          session.refreshToken ?? session.accessToken,
+          oauthFetchFn,
+        );
+      }
+      deleteGoogleSession(sid);
+      res.clearCookie(GOOGLE_SESSION_COOKIE_NAME, getGoogleSessionCookieOptions());
+      res.json({ ok: true });
+    },
+  );
+
+  app.get(
+    '/api/youtube/playlists',
+    createRateLimitMiddleware(detailLimiter, 'youtube-playlists'),
+    async (req, res) => {
+      const sid = req.cookies?.[GOOGLE_SESSION_COOKIE_NAME] as string | undefined;
+      const session = await getValidGoogleSession(sid, oauthFetchFn);
+      if (!session) {
+        res.status(401).json({
+          error: {
+            code: 'UNAUTHORIZED',
+            message: 'Connect your Google account to view your YouTube playlists.',
+          },
+        });
+        return;
+      }
+
+      try {
+        const pageToken =
+          typeof req.query.pageToken === 'string' && req.query.pageToken.trim()
+            ? req.query.pageToken.trim().slice(0, 200)
+            : undefined;
+        const maxResults = parseBoundedInt(req.query.maxResults, 50, 1, 50);
+        const page = await fetchUserYouTubePlaylistsPage({
+          accessToken: session.accessToken,
+          pageToken,
+          maxResults,
+          fetchFn: oauthFetchFn,
+        });
+        res.json({ ...page, user: session.user });
+      } catch (error) {
+        sendSafeError(res, error);
+      }
+    },
+  );
+
+  app.get(
+    '/api/youtube/playlists/:id/items',
+    createRateLimitMiddleware(detailLimiter, 'youtube-playlists'),
+    async (req, res) => {
+      const playlistId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+      if (!isValidYouTubePlaylistId(playlistId)) {
+        res.status(400).json({
+          error: {
+            code: 'INVALID_QUERY',
+            message: 'Invalid YouTube Playlist ID.',
+          },
+        });
+        return;
+      }
+
+      const sid = req.cookies?.[GOOGLE_SESSION_COOKIE_NAME] as string | undefined;
+      const session = await getValidGoogleSession(sid, oauthFetchFn);
+      if (!session) {
+        res.status(401).json({
+          error: {
+            code: 'UNAUTHORIZED',
+            message: 'Connect your Google account to import YouTube playlists.',
+          },
+        });
+        return;
+      }
+
+      try {
+        const pageToken =
+          typeof req.query.pageToken === 'string' && req.query.pageToken.trim()
+            ? req.query.pageToken.trim().slice(0, 200)
+            : undefined;
+        const maxResults = parseBoundedInt(req.query.maxResults, 50, 1, 50);
+        const page = await fetchYouTubePlaylistItemsPage({
+          accessToken: session.accessToken,
+          playlistId,
+          pageToken,
+          maxResults,
+          fetchFn: oauthFetchFn,
+        });
+        res.json(page);
+      } catch (error) {
+        sendSafeError(res, error);
+      }
+    },
+  );
+
+  // Small-batch track matching endpoint (max 6 tracks/request so Vercel 10s limit is respected)
+  app.post(
+    '/api/import/match',
+    createRateLimitMiddleware(searchLimiter, 'import-match'),
+    async (req, res) => {
+      const body = (req.body ?? {}) as {
+        tracks?: unknown;
+        allowYouTubeFallback?: unknown;
+      };
+      if (!Array.isArray(body.tracks) || body.tracks.length === 0) {
+        res.status(400).json({
+          error: {
+            code: 'INVALID_QUERY',
+            message: 'Provide a non-empty "tracks" array to match.',
+          },
+        });
+        return;
+      }
+
+      if (body.tracks.length > 6) {
+        res.status(400).json({
+          error: {
+            code: 'INVALID_QUERY',
+            message: 'Maximum 6 tracks may be matched per request batch.',
+          },
+        });
+        return;
+      }
+
+      const sanitizedInputs: ImportTrackInput[] = [];
+      for (const raw of body.tracks) {
+        if (!raw || typeof raw !== 'object') continue;
+        const item = raw as Record<string, unknown>;
+        const source = item.source === 'youtube' ? 'youtube' : 'spotify';
+        const sourceTrackId =
+          typeof item.sourceTrackId === 'string'
+            ? item.sourceTrackId.trim().slice(0, 180)
+            : '';
+        const title =
+          typeof item.title === 'string' ? item.title.trim().slice(0, 200) : '';
+        const artist =
+          typeof item.artist === 'string' ? item.artist.trim().slice(0, 200) : '';
+        const position =
+          typeof item.position === 'number' &&
+          Number.isFinite(item.position) &&
+          item.position >= 0
+            ? Math.floor(item.position)
+            : sanitizedInputs.length;
+        const album =
+          typeof item.album === 'string' && item.album.trim()
+            ? item.album.trim().slice(0, 200)
+            : null;
+        const durationSec =
+          typeof item.durationSec === 'number' &&
+          Number.isFinite(item.durationSec) &&
+          item.durationSec > 0 &&
+          item.durationSec < 86_400
+            ? Math.round(item.durationSec)
+            : null;
+        const isrc =
+          typeof item.isrc === 'string' && item.isrc.trim()
+            ? item.isrc.trim().slice(0, 20)
+            : null;
+        const artworkUrl =
+          typeof item.artworkUrl === 'string' &&
+          item.artworkUrl.trim().startsWith('https://')
+            ? item.artworkUrl.trim().slice(0, 2048)
+            : null;
+
+        if (!sourceTrackId || !title) continue;
+        sanitizedInputs.push({
+          source,
+          sourceTrackId,
+          position,
+          title,
+          artist,
+          album,
+          durationSec,
+          isrc,
+          artworkUrl,
+        });
+      }
+
+      if (sanitizedInputs.length === 0) {
+        res.status(400).json({
+          error: {
+            code: 'INVALID_QUERY',
+            message: 'No valid track metadata items found in request.',
+          },
+        });
+        return;
+      }
+
+      const allowYouTubeFallback = body.allowYouTubeFallback !== false;
+      const batchSignal = AbortSignal.timeout(process.env.VERCEL ? 6500 : 12_000);
+
+      try {
+        const results = await Promise.all(
+          sanitizedInputs.map((track) =>
+            matchImportedTrack({
+              engine,
+              track,
+              allowYouTubeFallback,
+              signal: batchSignal,
+            }),
+          ),
+        );
+        res.json({ results });
       } catch (error) {
         sendSafeError(res, error);
       }

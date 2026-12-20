@@ -7179,23 +7179,92 @@ var SpotifyProvider = class {
       };
     }
   }
-  async getUserPlaylists(accessToken, limit = 30, signal) {
+  async getUserPlaylists(accessToken, limit = 50, signal, options) {
+    const pageLimit = Math.min(Math.max(limit, 1), 50);
+    const maxItems = Math.min(Math.max(options?.maxItems ?? 200, 1), 500);
+    const collected = [];
+    let currentOffset = Math.max(0, Math.floor(options?.offset ?? 0));
+    const fetchAll = options?.fetchAll ?? true;
+    while (collected.length < maxItems) {
+      const raw = await this.apiRequest(
+        "/me/playlists",
+        {
+          limit: String(pageLimit),
+          offset: String(currentOffset)
+        },
+        { accessToken, signal }
+      );
+      const pageItems = (raw.items ?? []).filter((item) => isValidSpotifyBase62Id(item?.id)).map((item) => ({
+        id: item.id,
+        name: cleanText(item.name, "Untitled Spotify Playlist"),
+        description: item.description ? cleanText(item.description) : null,
+        artworkUrl: pickBestSpotifyImage(item.images),
+        ownerName: cleanText(item.owner?.display_name, "Spotify User"),
+        trackCount: item.tracks?.total ?? item.items?.total ?? 0,
+        isPublic: item.public ?? null,
+        uri: item.uri || `spotify:playlist:${item.id}`,
+        externalUrl: validateSafeExternalPlaybackUrl(item.external_urls?.spotify)
+      }));
+      collected.push(...pageItems);
+      if (!fetchAll || !raw.next || (raw.items?.length ?? 0) === 0) {
+        break;
+      }
+      currentOffset += raw.items?.length ?? pageLimit;
+    }
+    return collected.slice(0, maxItems);
+  }
+  async getPlaylistTracksPage(playlistId, options) {
+    const cleanId = playlistId.replace(/^spotify:playlist:/, "").trim();
+    if (!isValidSpotifyBase62Id(cleanId)) {
+      throw new MusicEngineError({
+        code: "INVALID_QUERY",
+        message: "Invalid Spotify Playlist ID.",
+        providerId: this.id
+      });
+    }
+    const offset = Math.max(0, Math.floor(options.offset ?? 0));
+    const limit = Math.min(Math.max(Math.floor(options.limit ?? 100), 1), 100);
     const raw = await this.apiRequest(
-      "/me/playlists",
-      { limit: String(Math.min(Math.max(limit, 1), 50)) },
-      { accessToken, signal }
+      `/playlists/${encodeURIComponent(cleanId)}/tracks`,
+      {
+        offset: String(offset),
+        limit: String(limit),
+        additional_types: "track"
+      },
+      { accessToken: options.accessToken, signal: options.signal }
     );
-    return (raw.items ?? []).filter((item) => isValidSpotifyBase62Id(item?.id)).map((item) => ({
-      id: item.id,
-      name: cleanText(item.name, "Untitled Spotify Playlist"),
-      description: item.description ? cleanText(item.description) : null,
-      artworkUrl: pickBestSpotifyImage(item.images),
-      ownerName: cleanText(item.owner?.display_name, "Spotify User"),
-      trackCount: item.tracks?.total ?? item.items?.total ?? 0,
-      isPublic: item.public ?? null,
-      uri: item.uri || `spotify:playlist:${item.id}`,
-      externalUrl: validateSafeExternalPlaybackUrl(item.external_urls?.spotify)
-    }));
+    const items = [];
+    let skippedUnavailableCount = 0;
+    for (const entry of raw.items ?? []) {
+      const candidate = entry?.track ?? entry?.item;
+      if (!candidate || !isValidSpotifyBase62Id(candidate.id)) {
+        skippedUnavailableCount += 1;
+        continue;
+      }
+      const mapped = this.mapTrack(candidate);
+      items.push({
+        id: candidate.id,
+        title: mapped.title,
+        artist: mapped.artist,
+        album: mapped.album,
+        durationSec: mapped.duration,
+        isrc: mapped.isrc ?? null,
+        artworkUrl: mapped.artworkUrl
+      });
+    }
+    const total = typeof raw.total === "number" ? raw.total : offset + items.length;
+    const rawCount = (raw.items ?? []).length;
+    const hasMore = Boolean(raw.next) && rawCount > 0 && offset + rawCount < total;
+    return {
+      playlistId: cleanId,
+      items,
+      offset,
+      limit,
+      total,
+      hasMore,
+      nextOffset: hasMore ? offset + rawCount : null,
+      skippedUnavailableCount
+    };
   }
   async getPlaylist(playlistId, options) {
     const cleanId = playlistId.replace(/^spotify:playlist:/, "").trim();
@@ -8393,12 +8462,512 @@ async function resolveBestNonYouTubePlayableTrack(options) {
   return merged;
 }
 
+// src/services/import/TrackMatchingEngine.ts
+var NON_YOUTUBE_MATCH_PROVIDERS = [
+  "jiosaavn",
+  "audius",
+  "jamendo",
+  "archive",
+  "openverse",
+  "wikimedia",
+  "ccmixter"
+];
+var YOUTUBE_FALLBACK_PROVIDERS = ["youtube"];
+function tokenize(value) {
+  return value.split(/\s+/).map((t) => t.trim()).filter((t) => t.length > 0);
+}
+function tokenJaccard(a, b) {
+  const setA = new Set(tokenize(a));
+  const setB = new Set(tokenize(b));
+  if (setA.size === 0 || setB.size === 0) return 0;
+  let intersection = 0;
+  for (const token of setA) {
+    if (setB.has(token)) intersection += 1;
+  }
+  const union = setA.size + setB.size - intersection;
+  return union > 0 ? intersection / union : 0;
+}
+function scoreImportCandidateMatch(target, candidate) {
+  if (candidate.providerId === "spotify") {
+    return {
+      confidence: 0,
+      status: "unmatched",
+      reason: "Spotify metadata entries are not direct Melody X audio streams."
+    };
+  }
+  if (isPreviewPlaybackSource(candidate)) {
+    return {
+      confidence: 0,
+      status: "unmatched",
+      reason: "Excluded short preview clip."
+    };
+  }
+  if (candidate.availability !== "available") {
+    return {
+      confidence: 0,
+      status: "unmatched",
+      reason: "Candidate is not currently available for playback."
+    };
+  }
+  const targetIsrc = extractNormalizedIsrc(target.isrc);
+  const candIsrc = extractNormalizedIsrc(candidate.isrc ?? candidate.metadata);
+  if (targetIsrc && candIsrc) {
+    if (targetIsrc === candIsrc) {
+      return {
+        confidence: 1,
+        status: "matched",
+        reason: "Matched exact ISRC recording identifier."
+      };
+    }
+    return {
+      confidence: 0.1,
+      status: "unmatched",
+      reason: "ISRC identifier mismatch."
+    };
+  }
+  const targetTitle = normalizeTitleForIdentity(target.title);
+  const candTitle = normalizeTitleForIdentity(candidate.title);
+  if (!targetTitle || !candTitle) {
+    return {
+      confidence: 0,
+      status: "unmatched",
+      reason: "Missing track title for reliable matching."
+    };
+  }
+  let titleScore = 0;
+  if (targetTitle === candTitle) {
+    titleScore = 1;
+  } else {
+    const jaccard = tokenJaccard(targetTitle, candTitle);
+    const contains = targetTitle.length >= 4 && candTitle.length >= 4 && (candTitle.includes(targetTitle) || targetTitle.includes(candTitle));
+    titleScore = contains ? Math.max(jaccard, 0.78) : jaccard;
+  }
+  if (titleScore < 0.55) {
+    return {
+      confidence: Math.round(titleScore * 30) / 100,
+      status: "unmatched",
+      reason: "Track title does not sufficiently match."
+    };
+  }
+  const targetArtist = normalizeArtistForIdentity(target.artist);
+  const candArtist = normalizeArtistForIdentity(candidate.artist);
+  const targetHasKnownArtist = Boolean(targetArtist.primary) && targetArtist.primary !== "unknown artist";
+  const candHasKnownArtist = Boolean(candArtist.primary) && candArtist.primary !== "unknown artist";
+  let artistScore = 0;
+  if (targetHasKnownArtist && candHasKnownArtist) {
+    if (targetArtist.full === candArtist.full) {
+      artistScore = 1;
+    } else if (targetArtist.primary === candArtist.primary) {
+      artistScore = 0.94;
+    } else if (candArtist.tokens.some((t) => t.length > 1 && targetArtist.tokens.includes(t))) {
+      artistScore = 0.8;
+    } else {
+      const artistJaccard = tokenJaccard(targetArtist.full, candArtist.full);
+      artistScore = artistJaccard;
+    }
+  } else if (targetHasKnownArtist && candTitle.includes(targetArtist.primary) && targetArtist.primary.length >= 3) {
+    artistScore = 0.7;
+  }
+  if (targetHasKnownArtist && artistScore < 0.45) {
+    return {
+      confidence: Math.round(titleScore * 40) / 100,
+      status: "unmatched",
+      reason: "Artist does not match the imported track."
+    };
+  }
+  const targetVariant = extractRecordingVariantSignature({
+    title: target.title,
+    album: target.album
+  });
+  const candVariant = extractRecordingVariantSignature({
+    title: candidate.title,
+    album: candidate.album,
+    metadata: candidate.metadata
+  });
+  const variantPenalty = targetVariant !== candVariant ? 0.32 : 0;
+  const targetDur = typeof target.durationSec === "number" && Number.isFinite(target.durationSec) && target.durationSec > 0 ? Math.round(target.durationSec) : null;
+  const candDur = typeof candidate.duration === "number" && Number.isFinite(candidate.duration) && candidate.duration > 0 ? Math.round(candidate.duration) : null;
+  let durationScore = 0.7;
+  let durationReason = "";
+  if (targetDur !== null && candDur !== null) {
+    const diff = Math.abs(targetDur - candDur);
+    if (diff <= 5) {
+      durationScore = 1;
+    } else if (diff <= 12) {
+      durationScore = 0.88;
+    } else if (diff <= 25) {
+      durationScore = 0.55;
+      durationReason = `Duration differs by ${diff}s.`;
+    } else {
+      durationScore = 0.15;
+      durationReason = `Duration differs substantially (${diff}s).`;
+    }
+  }
+  const targetAlbum = normalizeAlbumForIdentity(target.album);
+  const candAlbum = normalizeAlbumForIdentity(candidate.album);
+  const albumBonus = targetAlbum && candAlbum && targetAlbum === candAlbum ? 0.06 : 0;
+  const weighted = titleScore * 0.44 + (targetHasKnownArtist ? artistScore : 0.6) * 0.36 + durationScore * 0.2 + albumBonus - variantPenalty;
+  const confidence = Math.max(0, Math.min(0.99, Math.round(weighted * 100) / 100));
+  if (variantPenalty > 0) {
+    return {
+      confidence,
+      status: confidence >= 0.5 ? "needs_review" : "unmatched",
+      reason: `Recording variant differs (${targetVariant || "studio"} vs ${candVariant || "studio"}).`
+    };
+  }
+  if (confidence >= 0.8 && (!targetHasKnownArtist || artistScore >= 0.7)) {
+    return {
+      confidence,
+      status: "matched",
+      reason: durationReason || (albumBonus > 0 ? "Matched title, artist, album, and duration." : "Matched title, artist, and duration.")
+    };
+  }
+  if (confidence >= 0.55) {
+    return {
+      confidence,
+      status: "needs_review",
+      reason: durationReason || "Partial match \u2014 please review before relying on this version."
+    };
+  }
+  return {
+    confidence,
+    status: "unmatched",
+    reason: durationReason || "No confident match found across Melody X providers."
+  };
+}
+function buildSearchQuery(track) {
+  const cleanTitle = track.title.replace(/[\(\[][^\)\]]{0,40}[\)\]]/g, " ").trim();
+  const cleanArtist = track.artist && track.artist.toLowerCase() !== "unknown artist" ? track.artist.split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0].trim() : "";
+  return `${cleanArtist} ${cleanTitle || track.title}`.trim().slice(0, 140);
+}
+async function matchImportedTrack(params) {
+  const query = buildSearchQuery(params.track);
+  const baseResult = {
+    position: params.track.position,
+    source: params.track.source,
+    sourceTrackId: params.track.sourceTrackId,
+    title: params.track.title,
+    artist: params.track.artist,
+    album: params.track.album ?? null,
+    durationSec: params.track.durationSec ?? null,
+    isrc: params.track.isrc ?? null,
+    artworkUrl: params.track.artworkUrl ?? null
+  };
+  if (!query) {
+    return {
+      ...baseResult,
+      status: "unmatched",
+      confidence: 0,
+      reason: "Missing title and artist metadata.",
+      matchedTrack: null
+    };
+  }
+  const pickBest = (candidates) => {
+    let best = null;
+    for (const candidate of candidates) {
+      const score = scoreImportCandidateMatch(params.track, candidate);
+      if (score.status === "unmatched") continue;
+      const priority = scorePlaybackSourcePriority(candidate);
+      if (!best || score.confidence > best.score.confidence + 0.03 || Math.abs(score.confidence - best.score.confidence) <= 0.03 && priority > best.priority) {
+        best = { track: candidate, score, priority };
+      }
+    }
+    return best ? { track: best.track, score: best.score } : null;
+  };
+  let bestNonYouTube = null;
+  try {
+    const nonYtResponse = await params.engine.search({
+      query,
+      types: ["track"],
+      providers: NON_YOUTUBE_MATCH_PROVIDERS,
+      limit: 6,
+      page: 1,
+      sort: "relevance",
+      signal: params.signal
+    });
+    bestNonYouTube = pickBest(nonYtResponse.tracks);
+  } catch {
+  }
+  if (bestNonYouTube && bestNonYouTube.score.status === "matched") {
+    return {
+      ...baseResult,
+      status: "matched",
+      confidence: bestNonYouTube.score.confidence,
+      reason: bestNonYouTube.score.reason,
+      matchedTrack: bestNonYouTube.track
+    };
+  }
+  if (params.allowYouTubeFallback !== false) {
+    try {
+      const ytResponse = await params.engine.search({
+        query,
+        types: ["track"],
+        providers: YOUTUBE_FALLBACK_PROVIDERS,
+        limit: 4,
+        page: 1,
+        sort: "relevance",
+        signal: params.signal
+      });
+      const bestYt = pickBest(ytResponse.tracks);
+      if (bestYt && bestYt.score.status === "matched") {
+        return {
+          ...baseResult,
+          status: "matched",
+          confidence: bestYt.score.confidence,
+          reason: bestYt.score.reason,
+          matchedTrack: bestYt.track
+        };
+      }
+      if (bestYt && (!bestNonYouTube || bestYt.score.confidence > bestNonYouTube.score.confidence)) {
+        return {
+          ...baseResult,
+          status: bestYt.score.status,
+          confidence: bestYt.score.confidence,
+          reason: bestYt.score.reason,
+          matchedTrack: bestYt.track
+        };
+      }
+    } catch {
+    }
+  }
+  if (bestNonYouTube) {
+    return {
+      ...baseResult,
+      status: bestNonYouTube.score.status,
+      confidence: bestNonYouTube.score.confidence,
+      reason: bestNonYouTube.score.reason,
+      matchedTrack: bestNonYouTube.track
+    };
+  }
+  return {
+    ...baseResult,
+    status: "unmatched",
+    confidence: 0,
+    reason: "No matching full-length track found in Melody X right now.",
+    matchedTrack: null
+  };
+}
+
+// src/services/music/providers/youtube/YouTubePlaylistClient.ts
+var YOUTUBE_API_BASE2 = "https://www.googleapis.com/youtube/v3";
+var SAFE_YOUTUBE_PLAYLIST_ID = /^[A-Za-z0-9_-]{2,80}$/;
+function pickBestThumbnail2(thumbs) {
+  if (!thumbs) return null;
+  const candidates = [
+    thumbs.high?.url,
+    thumbs.medium?.url,
+    thumbs.standard?.url,
+    thumbs.maxres?.url,
+    thumbs.default?.url
+  ];
+  for (const url of candidates) {
+    const safe = sanitizeSafeImageUrl(url);
+    if (safe) return safe;
+  }
+  return null;
+}
+function isValidYouTubePlaylistId(id) {
+  return SAFE_YOUTUBE_PLAYLIST_ID.test(id.trim());
+}
+function parseYouTubeMusicTitleAndArtist(rawTitle, channelTitle) {
+  const cleanedChannel = cleanText(channelTitle, "").replace(/\s*-\s*Topic$/i, "").replace(/\bVEVO$/i, "").replace(/\s+Official$/i, "").trim();
+  const cleanedTitle = cleanDisplayTitle(cleanText(rawTitle, "Untitled Video"));
+  const sepMatch = /^(.{2,80}?)\s+[–—-]\s+(.{2,140})$/.exec(cleanedTitle);
+  if (sepMatch) {
+    const maybeArtist = sepMatch[1].trim();
+    const maybeTitle = cleanDisplayTitle(sepMatch[2].trim());
+    if (maybeArtist && maybeTitle) {
+      return {
+        artist: maybeArtist,
+        title: maybeTitle
+      };
+    }
+  }
+  return {
+    title: cleanedTitle,
+    artist: cleanedChannel || "Unknown Artist"
+  };
+}
+async function fetchUserYouTubePlaylistsPage(params) {
+  const fetchFn = params.fetchFn ?? fetch;
+  const maxResults = Math.min(Math.max(Math.floor(params.maxResults ?? 50), 1), 50);
+  const url = new URL(`${YOUTUBE_API_BASE2}/playlists`);
+  url.searchParams.set("part", "snippet,contentDetails,status");
+  url.searchParams.set("mine", "true");
+  url.searchParams.set("maxResults", String(maxResults));
+  if (params.pageToken) {
+    url.searchParams.set("pageToken", params.pageToken);
+  }
+  const response = await fetchFn(url.toString(), {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${params.accessToken}`,
+      Accept: "application/json"
+    },
+    signal: params.signal
+  });
+  if (!response.ok) {
+    throw classifyHttpStatus(
+      response.status,
+      "youtube",
+      "YouTube Data API",
+      response.headers.get("Retry-After")
+    );
+  }
+  const data = await response.json();
+  const playlists = [];
+  for (const item of data.items ?? []) {
+    const id = item.id?.trim();
+    if (!id || !isValidYouTubePlaylistId(id)) continue;
+    const rawPrivacy = (item.status?.privacyStatus || "").toLowerCase();
+    const privacyStatus = rawPrivacy === "public" || rawPrivacy === "unlisted" || rawPrivacy === "private" ? rawPrivacy : "unknown";
+    playlists.push({
+      id,
+      name: cleanText(item.snippet?.title, "Untitled YouTube Playlist"),
+      description: item.snippet?.description ? cleanText(item.snippet.description) : null,
+      artworkUrl: pickBestThumbnail2(item.snippet?.thumbnails),
+      ownerName: cleanText(item.snippet?.channelTitle, "YouTube Account"),
+      trackCount: Math.max(0, Math.floor(item.contentDetails?.itemCount ?? 0)),
+      privacyStatus,
+      externalUrl: `https://www.youtube.com/playlist?list=${encodeURIComponent(id)}`
+    });
+  }
+  return {
+    playlists,
+    nextPageToken: data.nextPageToken ?? null,
+    totalResults: typeof data.pageInfo?.totalResults === "number" ? data.pageInfo.totalResults : null
+  };
+}
+async function fetchYouTubePlaylistItemsPage(params) {
+  const cleanPlaylistId = params.playlistId.trim();
+  if (!isValidYouTubePlaylistId(cleanPlaylistId)) {
+    throw new MusicEngineError({
+      code: "INVALID_QUERY",
+      message: "Invalid YouTube Playlist ID.",
+      providerId: "youtube"
+    });
+  }
+  const fetchFn = params.fetchFn ?? fetch;
+  const maxResults = Math.min(Math.max(Math.floor(params.maxResults ?? 50), 1), 50);
+  const itemsUrl = new URL(`${YOUTUBE_API_BASE2}/playlistItems`);
+  itemsUrl.searchParams.set("part", "snippet,contentDetails,status");
+  itemsUrl.searchParams.set("playlistId", cleanPlaylistId);
+  itemsUrl.searchParams.set("maxResults", String(maxResults));
+  if (params.pageToken) {
+    itemsUrl.searchParams.set("pageToken", params.pageToken);
+  }
+  const response = await fetchFn(itemsUrl.toString(), {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${params.accessToken}`,
+      Accept: "application/json"
+    },
+    signal: params.signal
+  });
+  if (!response.ok) {
+    throw classifyHttpStatus(
+      response.status,
+      "youtube",
+      "YouTube Data API",
+      response.headers.get("Retry-After")
+    );
+  }
+  const raw = await response.json();
+  const rawItems = raw.items ?? [];
+  const candidateVideoIds = Array.from(
+    new Set(
+      rawItems.map((item) => item.contentDetails?.videoId ?? item.snippet?.resourceId?.videoId ?? "").map((id) => id.trim()).filter((id) => /^[A-Za-z0-9_-]{6,20}$/.test(id))
+    )
+  );
+  const durationMap = /* @__PURE__ */ new Map();
+  const videoStatusMap = /* @__PURE__ */ new Map();
+  if (candidateVideoIds.length > 0) {
+    try {
+      const videosUrl = new URL(`${YOUTUBE_API_BASE2}/videos`);
+      videosUrl.searchParams.set("part", "contentDetails,status");
+      videosUrl.searchParams.set("id", candidateVideoIds.slice(0, 50).join(","));
+      const vidResp = await fetchFn(videosUrl.toString(), {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${params.accessToken}`,
+          Accept: "application/json"
+        },
+        signal: params.signal
+      });
+      if (vidResp.ok) {
+        const vidData = await vidResp.json();
+        for (const vid of vidData.items ?? []) {
+          if (!vid.id) continue;
+          const parsedDur = vid.contentDetails?.duration ? parseIsoDuration(vid.contentDetails.duration) : null;
+          durationMap.set(vid.id, parsedDur);
+          videoStatusMap.set(vid.id, {
+            privacy: vid.status?.privacyStatus,
+            uploadStatus: vid.status?.uploadStatus
+          });
+        }
+      }
+    } catch {
+    }
+  }
+  const items = [];
+  let unavailableCount = 0;
+  for (const entry of rawItems) {
+    const videoId = (entry.contentDetails?.videoId ?? entry.snippet?.resourceId?.videoId ?? "").trim();
+    const rawTitle = entry.snippet?.title?.trim() ?? "";
+    const itemPrivacy = (entry.status?.privacyStatus || "").toLowerCase();
+    const videoMeta = videoId ? videoStatusMap.get(videoId) : void 0;
+    const isDeletedOrPrivate = !videoId || rawTitle === "Deleted video" || rawTitle === "Private video" || itemPrivacy === "private" || itemPrivacy === "privacyStatusUnspecified" || videoMeta?.uploadStatus === "rejected" || videoMeta?.uploadStatus === "deleted";
+    if (isDeletedOrPrivate) {
+      unavailableCount += 1;
+      items.push({
+        videoId: videoId || `unavailable-${items.length}`,
+        title: rawTitle || "Unavailable video",
+        artist: cleanText(entry.snippet?.videoOwnerChannelTitle, "YouTube"),
+        album: null,
+        durationSec: null,
+        artworkUrl: null,
+        availability: "unavailable",
+        unavailableReason: rawTitle === "Private video" || itemPrivacy === "private" ? "Private YouTube video cannot be accessed." : "Deleted or unavailable YouTube video."
+      });
+      continue;
+    }
+    const parsed = parseYouTubeMusicTitleAndArtist(
+      rawTitle,
+      entry.snippet?.videoOwnerChannelTitle ?? entry.snippet?.channelTitle
+    );
+    items.push({
+      videoId,
+      title: parsed.title,
+      artist: parsed.artist,
+      album: null,
+      durationSec: durationMap.get(videoId) ?? null,
+      artworkUrl: pickBestThumbnail2(entry.snippet?.thumbnails),
+      availability: "available",
+      unavailableReason: null
+    });
+  }
+  return {
+    playlistId: cleanPlaylistId,
+    items,
+    nextPageToken: raw.nextPageToken ?? null,
+    totalResults: typeof raw.pageInfo?.totalResults === "number" ? raw.pageInfo.totalResults : null,
+    unavailableCount
+  };
+}
+
+// src/server/googleOAuth.ts
+import crypto2 from "node:crypto";
+
 // src/server/spotifyOAuth.ts
 import crypto from "node:crypto";
 var SPOTIFY_AUTHORIZE_URL = "https://accounts.spotify.com/authorize";
 var SPOTIFY_TOKEN_URL2 = "https://accounts.spotify.com/api/token";
 var SPOTIFY_ME_URL = "https://api.spotify.com/v1/me";
 var SPOTIFY_PLAYER_PLAY_URL = "https://api.spotify.com/v1/me/player/play";
+var SPOTIFY_IMPORT_SCOPES = [
+  "playlist-read-private",
+  "playlist-read-collaborative"
+].join(" ");
 var SPOTIFY_SCOPES = [
   "streaming",
   "user-read-email",
@@ -8566,12 +9135,12 @@ async function getValidSpotifySession(sessionId, fetchFn = fetch) {
     return session;
   }
 }
-function buildSpotifyAuthorizeUrl(clientId, state) {
+function buildSpotifyAuthorizeUrl(clientId, state, purpose = "full") {
   const params = new URLSearchParams({
     client_id: clientId,
     response_type: "code",
     redirect_uri: getSpotifyRedirectUri(),
-    scope: SPOTIFY_SCOPES,
+    scope: purpose === "import" ? SPOTIFY_IMPORT_SCOPES : SPOTIFY_SCOPES,
     state,
     show_dialog: "true"
   });
@@ -8686,6 +9255,278 @@ function extractSpotifyPlaylistId(input) {
     return null;
   }
   return null;
+}
+
+// src/server/googleOAuth.ts
+var GOOGLE_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth";
+var GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
+var GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke";
+var YOUTUBE_CHANNELS_URL = "https://www.googleapis.com/youtube/v3/channels";
+var GOOGLE_YOUTUBE_SCOPES = [
+  "https://www.googleapis.com/auth/youtube.readonly"
+].join(" ");
+var GOOGLE_STATE_COOKIE_NAME = "google_oauth_state_nonce";
+var GOOGLE_SESSION_COOKIE_NAME = "google_oauth_session";
+var STATE_TTL_MS2 = 10 * 60 * 1e3;
+var MAX_PENDING_STATES2 = 1e3;
+var MAX_SESSIONS2 = 5e3;
+var globalStore2 = globalThis;
+var pendingStates2 = globalStore2.__melodyXGooglePendingStates ??= /* @__PURE__ */ new Map();
+var googleSessions = globalStore2.__melodyXGoogleSessions ??= /* @__PURE__ */ new Map();
+function getGoogleRedirectUri() {
+  return `${getAppUrl()}/auth/google/callback`;
+}
+function getGoogleSessionCookieOptions() {
+  return {
+    httpOnly: true,
+    secure: true,
+    sameSite: "none",
+    path: "/"
+  };
+}
+function getGoogleStateCookieOptions() {
+  return {
+    httpOnly: true,
+    secure: true,
+    sameSite: "none",
+    path: "/auth/google/callback"
+  };
+}
+function sha256Hex2(value) {
+  return crypto2.createHash("sha256").update(value, "utf8").digest("hex");
+}
+function createGoogleOAuthState() {
+  const now = Date.now();
+  for (const [key, entry] of pendingStates2.entries()) {
+    if (entry.expiresAt <= now) pendingStates2.delete(key);
+  }
+  while (pendingStates2.size >= MAX_PENDING_STATES2) {
+    const oldestKey = pendingStates2.keys().next().value;
+    if (!oldestKey) break;
+    pendingStates2.delete(oldestKey);
+  }
+  const state = crypto2.randomBytes(32).toString("hex");
+  const nonce = crypto2.randomBytes(32).toString("hex");
+  pendingStates2.set(state, {
+    nonceHash: sha256Hex2(nonce),
+    expiresAt: now + STATE_TTL_MS2
+  });
+  return { state, nonce };
+}
+function consumeGoogleOAuthState(incomingState, cookieNonce) {
+  if (!incomingState || !cookieNonce) return false;
+  const entry = pendingStates2.get(incomingState);
+  if (!entry) return false;
+  pendingStates2.delete(incomingState);
+  if (entry.expiresAt <= Date.now()) return false;
+  const expectedBuf = Buffer.from(entry.nonceHash, "utf8");
+  const actualBuf = Buffer.from(sha256Hex2(cookieNonce), "utf8");
+  return expectedBuf.length === actualBuf.length && crypto2.timingSafeEqual(expectedBuf, actualBuf);
+}
+function saveGoogleSession(entry) {
+  const now = Date.now();
+  for (const [key, existing] of googleSessions.entries()) {
+    if (existing.sessionExpiresAtMs <= now) googleSessions.delete(key);
+  }
+  while (googleSessions.size >= MAX_SESSIONS2) {
+    const oldestKey = googleSessions.keys().next().value;
+    if (!oldestKey) break;
+    googleSessions.delete(oldestKey);
+  }
+  googleSessions.set(entry.sessionId, entry);
+}
+function getGoogleSession(sessionId) {
+  if (!sessionId) return null;
+  const entry = googleSessions.get(sessionId);
+  if (!entry) return null;
+  if (entry.sessionExpiresAtMs <= Date.now()) {
+    googleSessions.delete(sessionId);
+    return null;
+  }
+  return entry;
+}
+function deleteGoogleSession(sessionId) {
+  if (sessionId) googleSessions.delete(sessionId);
+}
+function buildGoogleAuthorizeUrl(clientId, state) {
+  const params = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: getGoogleRedirectUri(),
+    response_type: "code",
+    scope: GOOGLE_YOUTUBE_SCOPES,
+    access_type: "offline",
+    include_granted_scopes: "true",
+    prompt: "consent",
+    state
+  });
+  return `${GOOGLE_AUTHORIZE_URL}?${params.toString()}`;
+}
+async function getValidGoogleSession(sessionId, fetchFn = fetch) {
+  const session = getGoogleSession(sessionId);
+  if (!session) return null;
+  if (Date.now() < session.accessTokenExpiresAtMs - 6e4) {
+    return session;
+  }
+  if (!session.refreshToken) {
+    if (Date.now() >= session.accessTokenExpiresAtMs) {
+      googleSessions.delete(session.sessionId);
+      return null;
+    }
+    return session;
+  }
+  const clientId = process.env["GOOGLE_CLIENT_ID"]?.trim();
+  const clientSecret = process.env["GOOGLE_CLIENT_SECRET"]?.trim();
+  if (!clientId || !clientSecret) {
+    return null;
+  }
+  try {
+    const response = await fetchFn(GOOGLE_TOKEN_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Accept: "application/json"
+      },
+      body: new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        grant_type: "refresh_token",
+        refresh_token: session.refreshToken
+      })
+    });
+    if (!response.ok) {
+      if (response.status === 400 || response.status === 401) {
+        googleSessions.delete(session.sessionId);
+        return null;
+      }
+      return session;
+    }
+    const tokenData = await response.json();
+    if (!tokenData.access_token) {
+      return session;
+    }
+    const expiresInSec = Math.max(120, tokenData.expires_in ?? 3600);
+    const updated = {
+      ...session,
+      accessToken: tokenData.access_token,
+      refreshToken: tokenData.refresh_token ?? session.refreshToken,
+      accessTokenExpiresAtMs: Date.now() + expiresInSec * 1e3,
+      scope: tokenData.scope ?? session.scope
+    };
+    googleSessions.set(session.sessionId, updated);
+    return updated;
+  } catch {
+    return session;
+  }
+}
+async function exchangeGoogleCodeForSession(params) {
+  const fetchFn = params.fetchFn ?? fetch;
+  const tokenResp = await fetchFn(GOOGLE_TOKEN_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Accept: "application/json"
+    },
+    body: new URLSearchParams({
+      code: params.code,
+      client_id: params.clientId,
+      client_secret: params.clientSecret,
+      redirect_uri: getGoogleRedirectUri(),
+      grant_type: "authorization_code"
+    })
+  });
+  const tokenData = await tokenResp.json().catch(() => null);
+  if (!tokenResp.ok || !tokenData?.access_token) {
+    throw new Error(
+      tokenData?.error_description || tokenData?.error || "Google token exchange failed."
+    );
+  }
+  let user = {
+    id: "youtube-user",
+    displayName: "YouTube Account",
+    channelHandle: null,
+    avatarUrl: null
+  };
+  try {
+    const channelUrl = new URL(YOUTUBE_CHANNELS_URL);
+    channelUrl.searchParams.set("part", "snippet");
+    channelUrl.searchParams.set("mine", "true");
+    const channelResp = await fetchFn(channelUrl.toString(), {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${tokenData.access_token}`,
+        Accept: "application/json"
+      }
+    });
+    if (channelResp.ok) {
+      const data = await channelResp.json();
+      const first = data.items?.[0];
+      if (first) {
+        const avatarCandidate = first.snippet?.thumbnails?.medium?.url ?? first.snippet?.thumbnails?.default?.url ?? null;
+        user = {
+          id: first.id || "youtube-user",
+          displayName: first.snippet?.title?.trim() || "YouTube Account",
+          channelHandle: first.snippet?.customUrl?.trim() || null,
+          avatarUrl: avatarCandidate && avatarCandidate.startsWith("https://") ? avatarCandidate : null
+        };
+      }
+    }
+  } catch {
+  }
+  const now = Date.now();
+  const expiresInSec = Math.max(120, tokenData.expires_in ?? 3600);
+  const sessionId = crypto2.randomBytes(32).toString("hex");
+  const entry = {
+    sessionId,
+    accessToken: tokenData.access_token,
+    refreshToken: tokenData.refresh_token ?? null,
+    accessTokenExpiresAtMs: now + expiresInSec * 1e3,
+    sessionExpiresAtMs: now + SESSION_TTL_MS,
+    scope: tokenData.scope ?? GOOGLE_YOUTUBE_SCOPES,
+    user
+  };
+  saveGoogleSession(entry);
+  return entry;
+}
+async function revokeGoogleToken(token, fetchFn = fetch) {
+  if (!token) return;
+  try {
+    await fetchFn(GOOGLE_REVOKE_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      body: new URLSearchParams({ token })
+    });
+  } catch {
+  }
+}
+function renderGoogleOAuthCallbackHtml(success, errorMessage) {
+  const payload = success ? { type: "GOOGLE_OAUTH_AUTH_SUCCESS" } : {
+    type: "GOOGLE_OAUTH_AUTH_ERROR",
+    error: errorMessage || "Google authorization failed"
+  };
+  const safeJson = JSON.stringify(payload).replace(/</g, "\\u003c");
+  const statusText = success ? "YouTube account connected successfully. This window will close automatically." : "Google sign-in failed. You can close this window and try again.";
+  return `<!doctype html>
+<html>
+  <head><meta charset="utf-8" /><title>Google OAuth Callback</title></head>
+  <body style="font-family:system-ui,-apple-system,sans-serif;background:#050807;color:#eef5f2;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center;">
+    <div>
+      <p style="font-size:15px;margin:0;">${statusText}</p>
+    </div>
+    <script>
+      (function () {
+        var msg = ${safeJson};
+        if (window.opener) {
+          window.opener.postMessage(msg, window.location.origin);
+          window.close();
+        } else {
+          window.location.href = '/';
+        }
+      })();
+    </script>
+  </body>
+</html>`;
 }
 
 // src/server/createApp.ts
@@ -8910,6 +9751,57 @@ function createApiApp(options = {}) {
       );
     }
   });
+  app.get(["/auth/google/callback", "/auth/google/callback/"], async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const oauthError = typeof req.query["error"] === "string" ? req.query["error"] : void 0;
+    const code = typeof req.query["code"] === "string" ? req.query["code"] : void 0;
+    const state = typeof req.query["state"] === "string" ? req.query["state"] : void 0;
+    const stateNonce = req.cookies?.[GOOGLE_STATE_COOKIE_NAME];
+    res.clearCookie(GOOGLE_STATE_COOKIE_NAME, getGoogleStateCookieOptions());
+    if (oauthError || !code || !consumeGoogleOAuthState(state, stateNonce)) {
+      res.status(400).type("html").send(
+        renderGoogleOAuthCallbackHtml(
+          false,
+          oauthError || "Invalid or expired Google authorization state."
+        )
+      );
+      return;
+    }
+    const clientId = process.env["GOOGLE_CLIENT_ID"]?.trim();
+    const clientSecret = process.env["GOOGLE_CLIENT_SECRET"]?.trim();
+    if (!clientId || !clientSecret) {
+      res.status(500).type("html").send(
+        renderGoogleOAuthCallbackHtml(
+          false,
+          "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are not configured on the server."
+        )
+      );
+      return;
+    }
+    try {
+      const session = await exchangeGoogleCodeForSession({
+        code,
+        clientId,
+        clientSecret,
+        fetchFn: oauthFetchFn
+      });
+      res.cookie(GOOGLE_SESSION_COOKIE_NAME, session.sessionId, {
+        ...getGoogleSessionCookieOptions(),
+        maxAge: SESSION_TTL_MS
+      });
+      res.status(200).type("html").send(renderGoogleOAuthCallbackHtml(true));
+    } catch (err) {
+      serverLogger.warn("provider_failure", "Google OAuth code exchange failed", {
+        error: err instanceof Error ? err.message : "Unknown error"
+      });
+      res.status(500).type("html").send(
+        renderGoogleOAuthCallbackHtml(
+          false,
+          err instanceof Error ? err.message : "Google token exchange failed."
+        )
+      );
+    }
+  });
   app.use("/api", (req, res, next) => {
     const startMs = Date.now();
     res.setHeader("Cache-Control", "no-store");
@@ -8952,7 +9844,7 @@ function createApiApp(options = {}) {
   app.get(
     ["/api/auth/url", "/api/auth/spotify/url"],
     createRateLimitMiddleware(detailLimiter, "spotify-auth"),
-    (_req, res) => {
+    (req, res) => {
       const clientId = process.env["SPOTIFY_CLIENT_ID"]?.trim();
       const clientSecret = process.env["SPOTIFY_CLIENT_SECRET"]?.trim();
       if (!clientId || !clientSecret) {
@@ -8965,13 +9857,14 @@ function createApiApp(options = {}) {
         });
         return;
       }
+      const purposeParam = typeof req.query.purpose === "string" && req.query.purpose.trim().toLowerCase() === "import" ? "import" : "full";
       const { state, nonce } = createOAuthState();
       res.cookie(STATE_COOKIE_NAME, nonce, {
         ...getStateCookieOptions(),
         maxAge: 10 * 60 * 1e3
       });
       res.json({
-        url: buildSpotifyAuthorizeUrl(clientId, state),
+        url: buildSpotifyAuthorizeUrl(clientId, state, purposeParam),
         callbackUrl: getSpotifyRedirectUri()
       });
     }
@@ -9167,8 +10060,56 @@ function createApiApp(options = {}) {
         return;
       }
       try {
-        const playlists = await spotifyProvider.getUserPlaylists(session.accessToken);
-        res.json({ playlists, user: session.user });
+        const fetchAll = req.query.all !== "false";
+        const offset = parseBoundedInt(req.query.offset, 0, 0, 1e3);
+        const limit = parseBoundedInt(req.query.limit, 50, 1, 50);
+        const playlists = await spotifyProvider.getUserPlaylists(
+          session.accessToken,
+          limit,
+          void 0,
+          { fetchAll, offset, maxItems: 200 }
+        );
+        res.json({ playlists, user: session.user, total: playlists.length });
+      } catch (error) {
+        sendSafeError(res, error);
+      }
+    }
+  );
+  app.get(
+    "/api/spotify/playlists/:id/tracks",
+    createRateLimitMiddleware(detailLimiter, "spotify-playlists"),
+    async (req, res) => {
+      const rawParam = typeof req.params.id === "string" ? req.params.id.trim() : "";
+      const playlistId = extractSpotifyPlaylistId(rawParam);
+      if (!playlistId) {
+        res.status(400).json({
+          error: {
+            code: "INVALID_QUERY",
+            message: "Invalid Spotify Playlist ID or URL."
+          }
+        });
+        return;
+      }
+      const sid = req.cookies?.[SESSION_COOKIE_NAME];
+      const session = await getValidSpotifySession(sid, oauthFetchFn);
+      if (!session) {
+        res.status(401).json({
+          error: {
+            code: "UNAUTHORIZED",
+            message: "Connect your Spotify account to import Spotify playlists."
+          }
+        });
+        return;
+      }
+      try {
+        const offset = parseBoundedInt(req.query.offset, 0, 0, 5e3);
+        const limit = parseBoundedInt(req.query.limit, 100, 1, 100);
+        const page = await spotifyProvider.getPlaylistTracksPage(playlistId, {
+          accessToken: session.accessToken,
+          offset,
+          limit
+        });
+        res.json(page);
       } catch (error) {
         sendSafeError(res, error);
       }
@@ -9205,6 +10146,224 @@ function createApiApp(options = {}) {
           return;
         }
         res.json({ playlist });
+      } catch (error) {
+        sendSafeError(res, error);
+      }
+    }
+  );
+  app.get(
+    "/api/auth/google/url",
+    createRateLimitMiddleware(detailLimiter, "google-auth"),
+    (_req, res) => {
+      const clientId = process.env["GOOGLE_CLIENT_ID"]?.trim();
+      const clientSecret = process.env["GOOGLE_CLIENT_SECRET"]?.trim();
+      if (!clientId || !clientSecret) {
+        res.status(503).json({
+          error: {
+            code: "PROVIDER_NOT_CONFIGURED",
+            message: "Google YouTube import requires GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET on the server."
+          },
+          callbackUrl: getGoogleRedirectUri()
+        });
+        return;
+      }
+      const { state, nonce } = createGoogleOAuthState();
+      res.cookie(GOOGLE_STATE_COOKIE_NAME, nonce, {
+        ...getGoogleStateCookieOptions(),
+        maxAge: 10 * 60 * 1e3
+      });
+      res.json({
+        url: buildGoogleAuthorizeUrl(clientId, state),
+        callbackUrl: getGoogleRedirectUri()
+      });
+    }
+  );
+  app.get(
+    "/api/auth/google/status",
+    createRateLimitMiddleware(detailLimiter, "google-auth"),
+    async (req, res) => {
+      const sid = req.cookies?.[GOOGLE_SESSION_COOKIE_NAME];
+      const session = await getValidGoogleSession(sid, oauthFetchFn);
+      const configured = Boolean(
+        process.env["GOOGLE_CLIENT_ID"]?.trim() && process.env["GOOGLE_CLIENT_SECRET"]?.trim()
+      );
+      res.json({
+        connected: Boolean(session),
+        configured,
+        callbackUrl: getGoogleRedirectUri(),
+        user: session ? session.user : null
+      });
+    }
+  );
+  app.post(
+    "/api/auth/google/logout",
+    createRateLimitMiddleware(detailLimiter, "google-auth"),
+    async (req, res) => {
+      if (!isAllowedOAuthMutationOrigin(req.headers.origin, allowedOrigins)) {
+        res.status(403).json({
+          error: {
+            code: "FORBIDDEN_ORIGIN",
+            message: "Origin mismatch on Google logout request."
+          }
+        });
+        return;
+      }
+      const sid = req.cookies?.[GOOGLE_SESSION_COOKIE_NAME];
+      const session = await getValidGoogleSession(sid, oauthFetchFn);
+      if (session) {
+        await revokeGoogleToken(
+          session.refreshToken ?? session.accessToken,
+          oauthFetchFn
+        );
+      }
+      deleteGoogleSession(sid);
+      res.clearCookie(GOOGLE_SESSION_COOKIE_NAME, getGoogleSessionCookieOptions());
+      res.json({ ok: true });
+    }
+  );
+  app.get(
+    "/api/youtube/playlists",
+    createRateLimitMiddleware(detailLimiter, "youtube-playlists"),
+    async (req, res) => {
+      const sid = req.cookies?.[GOOGLE_SESSION_COOKIE_NAME];
+      const session = await getValidGoogleSession(sid, oauthFetchFn);
+      if (!session) {
+        res.status(401).json({
+          error: {
+            code: "UNAUTHORIZED",
+            message: "Connect your Google account to view your YouTube playlists."
+          }
+        });
+        return;
+      }
+      try {
+        const pageToken = typeof req.query.pageToken === "string" && req.query.pageToken.trim() ? req.query.pageToken.trim().slice(0, 200) : void 0;
+        const maxResults = parseBoundedInt(req.query.maxResults, 50, 1, 50);
+        const page = await fetchUserYouTubePlaylistsPage({
+          accessToken: session.accessToken,
+          pageToken,
+          maxResults,
+          fetchFn: oauthFetchFn
+        });
+        res.json({ ...page, user: session.user });
+      } catch (error) {
+        sendSafeError(res, error);
+      }
+    }
+  );
+  app.get(
+    "/api/youtube/playlists/:id/items",
+    createRateLimitMiddleware(detailLimiter, "youtube-playlists"),
+    async (req, res) => {
+      const playlistId = typeof req.params.id === "string" ? req.params.id.trim() : "";
+      if (!isValidYouTubePlaylistId(playlistId)) {
+        res.status(400).json({
+          error: {
+            code: "INVALID_QUERY",
+            message: "Invalid YouTube Playlist ID."
+          }
+        });
+        return;
+      }
+      const sid = req.cookies?.[GOOGLE_SESSION_COOKIE_NAME];
+      const session = await getValidGoogleSession(sid, oauthFetchFn);
+      if (!session) {
+        res.status(401).json({
+          error: {
+            code: "UNAUTHORIZED",
+            message: "Connect your Google account to import YouTube playlists."
+          }
+        });
+        return;
+      }
+      try {
+        const pageToken = typeof req.query.pageToken === "string" && req.query.pageToken.trim() ? req.query.pageToken.trim().slice(0, 200) : void 0;
+        const maxResults = parseBoundedInt(req.query.maxResults, 50, 1, 50);
+        const page = await fetchYouTubePlaylistItemsPage({
+          accessToken: session.accessToken,
+          playlistId,
+          pageToken,
+          maxResults,
+          fetchFn: oauthFetchFn
+        });
+        res.json(page);
+      } catch (error) {
+        sendSafeError(res, error);
+      }
+    }
+  );
+  app.post(
+    "/api/import/match",
+    createRateLimitMiddleware(searchLimiter, "import-match"),
+    async (req, res) => {
+      const body = req.body ?? {};
+      if (!Array.isArray(body.tracks) || body.tracks.length === 0) {
+        res.status(400).json({
+          error: {
+            code: "INVALID_QUERY",
+            message: 'Provide a non-empty "tracks" array to match.'
+          }
+        });
+        return;
+      }
+      if (body.tracks.length > 6) {
+        res.status(400).json({
+          error: {
+            code: "INVALID_QUERY",
+            message: "Maximum 6 tracks may be matched per request batch."
+          }
+        });
+        return;
+      }
+      const sanitizedInputs = [];
+      for (const raw of body.tracks) {
+        if (!raw || typeof raw !== "object") continue;
+        const item = raw;
+        const source = item.source === "youtube" ? "youtube" : "spotify";
+        const sourceTrackId = typeof item.sourceTrackId === "string" ? item.sourceTrackId.trim().slice(0, 180) : "";
+        const title = typeof item.title === "string" ? item.title.trim().slice(0, 200) : "";
+        const artist = typeof item.artist === "string" ? item.artist.trim().slice(0, 200) : "";
+        const position = typeof item.position === "number" && Number.isFinite(item.position) && item.position >= 0 ? Math.floor(item.position) : sanitizedInputs.length;
+        const album = typeof item.album === "string" && item.album.trim() ? item.album.trim().slice(0, 200) : null;
+        const durationSec = typeof item.durationSec === "number" && Number.isFinite(item.durationSec) && item.durationSec > 0 && item.durationSec < 86400 ? Math.round(item.durationSec) : null;
+        const isrc = typeof item.isrc === "string" && item.isrc.trim() ? item.isrc.trim().slice(0, 20) : null;
+        const artworkUrl = typeof item.artworkUrl === "string" && item.artworkUrl.trim().startsWith("https://") ? item.artworkUrl.trim().slice(0, 2048) : null;
+        if (!sourceTrackId || !title) continue;
+        sanitizedInputs.push({
+          source,
+          sourceTrackId,
+          position,
+          title,
+          artist,
+          album,
+          durationSec,
+          isrc,
+          artworkUrl
+        });
+      }
+      if (sanitizedInputs.length === 0) {
+        res.status(400).json({
+          error: {
+            code: "INVALID_QUERY",
+            message: "No valid track metadata items found in request."
+          }
+        });
+        return;
+      }
+      const allowYouTubeFallback = body.allowYouTubeFallback !== false;
+      const batchSignal = AbortSignal.timeout(process.env.VERCEL ? 6500 : 12e3);
+      try {
+        const results = await Promise.all(
+          sanitizedInputs.map(
+            (track) => matchImportedTrack({
+              engine,
+              track,
+              allowYouTubeFallback,
+              signal: batchSignal
+            })
+          )
+        );
+        res.json({ results });
       } catch (error) {
         sendSafeError(res, error);
       }
@@ -9752,11 +10911,11 @@ function getServerlessApp() {
 }
 function normalizeVercelRequestUrl(req) {
   const currentUrl = req.url || "/";
-  if (currentUrl.startsWith("/api/") && !currentUrl.startsWith("/api/index") || currentUrl === "/auth/callback" || currentUrl.startsWith("/auth/callback?") || currentUrl.startsWith("/auth/callback/")) {
+  if (currentUrl.startsWith("/api/") && !currentUrl.startsWith("/api/index") || currentUrl === "/auth/callback" || currentUrl.startsWith("/auth/callback?") || currentUrl.startsWith("/auth/callback/") || currentUrl === "/auth/google/callback" || currentUrl.startsWith("/auth/google/callback?") || currentUrl.startsWith("/auth/google/callback/")) {
     return currentUrl;
   }
   const headerOriginal = typeof req.headers["x-vercel-original-url"] === "string" && req.headers["x-vercel-original-url"] || typeof req.headers["x-forwarded-uri"] === "string" && req.headers["x-forwarded-uri"] || typeof req.headers["x-invoke-path"] === "string" && req.headers["x-invoke-path"] || "";
-  if (headerOriginal.startsWith("/api/") || headerOriginal.startsWith("/auth/callback")) {
+  if (headerOriginal.startsWith("/api/") || headerOriginal.startsWith("/auth/callback") || headerOriginal.startsWith("/auth/google/callback")) {
     const qIdx = currentUrl.indexOf("?");
     if (!headerOriginal.includes("?") && qIdx !== -1) {
       return `${headerOriginal}${currentUrl.slice(qIdx)}`;

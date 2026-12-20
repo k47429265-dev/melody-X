@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Clock, Download, Heart, Play, Plus, Trash2 } from 'lucide-react';
+import { Clock, Download, Heart, Import, Play, Plus, Trash2 } from 'lucide-react';
 import {
   formatDuration,
   type LibrarySortOption,
@@ -16,6 +16,7 @@ import { Artwork } from '../components/ui/Artwork';
 import { EmptyState } from '../components/ui/EmptyState';
 import { SearchBar } from '../components/ui/SearchBar';
 import { useAuthStore } from '../features/authentication/authStore';
+import { ImportPlaylistsSection } from '../features/import/ImportPlaylistsSection';
 import {
   buildLiveTrackMap,
   collectLiveAlbums,
@@ -33,11 +34,12 @@ interface LibraryScreenProps {
   onCreatePlaylist: () => void;
 }
 
-type LibraryViewTab = LibraryTab | 'downloads';
+type LibraryViewTab = LibraryTab | 'downloads' | 'import';
 
 const TABS: readonly { id: LibraryViewTab; label: string }[] = [
   { id: 'favorites', label: 'Liked Songs' },
   { id: 'playlists', label: 'Playlists' },
+  { id: 'import', label: 'Import Playlists' },
   { id: 'albums', label: 'Saved Albums' },
   { id: 'artists', label: 'Artists' },
   { id: 'downloads', label: 'Downloads' },
@@ -80,7 +82,9 @@ export function LibraryScreen({ onCreatePlaylist }: LibraryScreenProps) {
   const [downloads, setDownloads] = useState<OfflineDownloadedRecord[]>([]);
 
   useEffect(() => {
-    setActiveTab((prev) => (prev === 'downloads' ? prev : libraryTab));
+    setActiveTab((prev) =>
+      prev === 'downloads' || prev === 'import' ? prev : libraryTab,
+    );
   }, [libraryTab]);
 
   useEffect(() => {
@@ -186,7 +190,7 @@ export function LibraryScreen({ onCreatePlaylist }: LibraryScreenProps) {
     [downloads, query],
   );
 
-  const counts: Record<LibraryViewTab, number> = {
+  const counts: Partial<Record<LibraryViewTab, number>> = {
     favorites: favoriteTrackIds.length,
     playlists: userPlaylists.length,
     albums: savedAlbumIds.length,
@@ -197,7 +201,7 @@ export function LibraryScreen({ onCreatePlaylist }: LibraryScreenProps) {
 
   const handleSelectTab = (tab: LibraryViewTab) => {
     setActiveTab(tab);
-    if (tab !== 'downloads') {
+    if (tab !== 'downloads' && tab !== 'import') {
       setLibraryTab(tab);
     }
   };
@@ -272,46 +276,50 @@ export function LibraryScreen({ onCreatePlaylist }: LibraryScreenProps) {
                 }`}
               >
                 {tab.label}
-                <span className="font-mono-tabular ml-1.5 opacity-75">{counts[tab.id]}</span>
+                {counts[tab.id] !== undefined && (
+                  <span className="font-mono-tabular ml-1.5 opacity-75">{counts[tab.id]}</span>
+                )}
               </button>
             );
           })}
         </div>
 
         {/* Filter & Sort Row */}
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex-1 max-w-md">
-            <SearchBar
-              value={filterText}
-              onChange={setFilterText}
-              placeholder="Filter your library..."
-              ariaLabel="Filter library"
-            />
-          </div>
-
-          {activeTab !== 'downloads' && (
-            <div className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 self-start sm:self-auto">
-              {SORT_OPTIONS.map((opt) => {
-                const active = sortBy === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setSortBy(opt.id)}
-                    aria-pressed={active}
-                    className={`min-h-[34px] rounded-full px-3.5 text-[12px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                      active
-                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
+        {activeTab !== 'import' && (
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex-1 max-w-md">
+              <SearchBar
+                value={filterText}
+                onChange={setFilterText}
+                placeholder="Filter your library..."
+                ariaLabel="Filter library"
+              />
             </div>
-          )}
-        </div>
+
+            {activeTab !== 'downloads' && (
+              <div className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 self-start sm:self-auto">
+                {SORT_OPTIONS.map((opt) => {
+                  const active = sortBy === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setSortBy(opt.id)}
+                      aria-pressed={active}
+                      className={`min-h-[34px] rounded-full px-3.5 text-[12px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        active
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </header>
 
       {/* Active Tab Content */}
@@ -365,10 +373,20 @@ export function LibraryScreen({ onCreatePlaylist }: LibraryScreenProps) {
 
       {activeTab === 'playlists' && (
         <section className="space-y-4">
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => handleSelectTab('import')}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 text-[12px] font-medium text-[var(--accent)] hover:bg-[var(--bg-surface-elevated)]"
+            >
+              <Import className="h-3.5 w-3.5" />
+              <span>Import from Spotify or YouTube</span>
+            </button>
+          </div>
           {filteredPlaylists.length === 0 ? (
             <EmptyState
               title={query ? 'No matching playlists' : 'No created playlists yet'}
-              description="Create a playlist to collect tracks from any artist or chart in your own order."
+              description="Create a playlist or import your existing playlists from Spotify or YouTube."
               actionLabel={query ? 'Clear Filter' : 'Create Playlist'}
               onAction={() => (query ? setFilterText('') : onCreatePlaylist())}
             />
@@ -381,6 +399,8 @@ export function LibraryScreen({ onCreatePlaylist }: LibraryScreenProps) {
           )}
         </section>
       )}
+
+      {activeTab === 'import' && <ImportPlaylistsSection />}
 
       {activeTab === 'albums' && (
         <section>

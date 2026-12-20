@@ -1,8 +1,15 @@
-import type { AppTheme, ProviderId } from '../../core/types/music';
+import type {
+  AppTheme,
+  ImportMatchStatus,
+  ImportSourceProvider,
+  PlaylistImportState,
+  ProviderId,
+} from '../../core/types/music';
 
 /**
  * Strongly typed Supabase database row definitions matching
- * supabase/migrations/20261215000100_initial_schema.sql.
+ * supabase/migrations/20261215000100_initial_schema.sql and
+ * 20261220000100_playlist_import_system.sql.
  */
 
 export interface ProfileRow {
@@ -27,6 +34,12 @@ export interface PlaylistRow {
   readonly description: string;
   readonly artwork_url: string | null;
   readonly is_public: boolean;
+  readonly source?: ImportSourceProvider | null;
+  readonly source_playlist_id?: string | null;
+  readonly source_url?: string | null;
+  readonly source_owner_name?: string | null;
+  readonly imported_at?: string | null;
+  readonly import_status?: PlaylistImportState | null;
   readonly created_at: string;
   readonly updated_at: string;
 }
@@ -39,6 +52,30 @@ export interface PlaylistTrackRow {
   readonly provider_track_id: string;
   readonly position: number;
   readonly added_at: string;
+}
+
+export interface ImportedPlaylistTrackRow {
+  readonly id: string;
+  readonly playlist_id: string;
+  readonly user_id: string;
+  readonly position: number;
+  readonly source: ImportSourceProvider;
+  readonly source_track_id: string;
+  readonly title: string;
+  readonly artist: string;
+  readonly album: string | null;
+  readonly duration_sec: number | null;
+  readonly isrc: string | null;
+  readonly artwork_url: string | null;
+  readonly match_status: ImportMatchStatus;
+  readonly match_confidence: number | null;
+  readonly match_reason: string | null;
+  readonly matched_track_id: string | null;
+  readonly matched_provider_id: string | null;
+  readonly matched_provider_track_id: string | null;
+  readonly matched_track_json: Record<string, unknown> | null;
+  readonly created_at: string;
+  readonly updated_at: string;
 }
 
 export interface FavoriteRow {

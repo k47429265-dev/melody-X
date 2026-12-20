@@ -65,6 +65,27 @@ export interface NormalizedSpotifyPlaylistDetail extends NormalizedSpotifyPlayli
   readonly tracks: readonly UnifiedTrack[];
 }
 
+export interface NormalizedSpotifyPlaylistTrackItem {
+  readonly id: string;
+  readonly title: string;
+  readonly artist: string;
+  readonly album: string | null;
+  readonly durationSec: number | null;
+  readonly isrc: string | null;
+  readonly artworkUrl: string | null;
+}
+
+export interface NormalizedSpotifyPlaylistTracksPage {
+  readonly playlistId: string;
+  readonly items: readonly NormalizedSpotifyPlaylistTrackItem[];
+  readonly offset: number;
+  readonly limit: number;
+  readonly total: number;
+  readonly hasMore: boolean;
+  readonly nextOffset: number | null;
+  readonly skippedUnavailableCount: number;
+}
+
 interface CachedToken {
   accessToken: string;
   expiresAtMs: number;
@@ -397,28 +418,119 @@ export class SpotifyProvider implements MusicProvider {
 
   async getUserPlaylists(
     accessToken: string,
-    limit = 30,
+    limit = 50,
     signal?: AbortSignal,
+    options?: { fetchAll?: boolean; offset?: number; maxItems?: number },
   ): Promise<NormalizedSpotifyPlaylistSummary[]> {
-    const raw = await this.apiRequest<SpotifyPaging<SpotifyPlaylistSummaryRaw>>(
-      '/me/playlists',
-      { limit: String(Math.min(Math.max(limit, 1), 50)) },
-      { accessToken, signal },
+    const pageLimit = Math.min(Math.max(limit, 1), 50);
+    const maxItems = Math.min(Math.max(options?.maxItems ?? 200, 1), 500);
+    const collected: NormalizedSpotifyPlaylistSummary[] = [];
+    let currentOffset = Math.max(0, Math.floor(options?.offset ?? 0));
+    const fetchAll = options?.fetchAll ?? true;
+
+    while (collected.length < maxItems) {
+      const raw = await this.apiRequest<SpotifyPaging<SpotifyPlaylistSummaryRaw>>(
+        '/me/playlists',
+        {
+          limit: String(pageLimit),
+          offset: String(currentOffset),
+        },
+        { accessToken, signal },
+      );
+
+      const pageItems = (raw.items ?? [])
+        .filter((item) => isValidSpotifyBase62Id(item?.id))
+        .map((item) => ({
+          id: item.id,
+          name: cleanText(item.name, 'Untitled Spotify Playlist'),
+          description: item.description ? cleanText(item.description) : null,
+          artworkUrl: pickBestSpotifyImage(item.images),
+          ownerName: cleanText(item.owner?.display_name, 'Spotify User'),
+          trackCount: item.tracks?.total ?? item.items?.total ?? 0,
+          isPublic: item.public ?? null,
+          uri: item.uri || `spotify:playlist:${item.id}`,
+          externalUrl: validateSafeExternalPlaybackUrl(item.external_urls?.spotify),
+        }));
+
+      collected.push(...pageItems);
+
+      if (!fetchAll || !raw.next || (raw.items?.length ?? 0) === 0) {
+        break;
+      }
+      currentOffset += raw.items?.length ?? pageLimit;
+    }
+
+    return collected.slice(0, maxItems);
+  }
+
+  async getPlaylistTracksPage(
+    playlistId: string,
+    options: {
+      accessToken?: string;
+      offset?: number;
+      limit?: number;
+      signal?: AbortSignal;
+    },
+  ): Promise<NormalizedSpotifyPlaylistTracksPage> {
+    const cleanId = playlistId.replace(/^spotify:playlist:/, '').trim();
+    if (!isValidSpotifyBase62Id(cleanId)) {
+      throw new MusicEngineError({
+        code: 'INVALID_QUERY',
+        message: 'Invalid Spotify Playlist ID.',
+        providerId: this.id,
+      });
+    }
+
+    const offset = Math.max(0, Math.floor(options.offset ?? 0));
+    const limit = Math.min(Math.max(Math.floor(options.limit ?? 100), 1), 100);
+
+    const raw = await this.apiRequest<
+      SpotifyPaging<{ track?: SpotifyTrackRaw | null; item?: SpotifyTrackRaw | null }>
+    >(
+      `/playlists/${encodeURIComponent(cleanId)}/tracks`,
+      {
+        offset: String(offset),
+        limit: String(limit),
+        additional_types: 'track',
+      },
+      { accessToken: options.accessToken, signal: options.signal },
     );
 
-    return (raw.items ?? [])
-      .filter((item) => isValidSpotifyBase62Id(item?.id))
-      .map((item) => ({
-        id: item.id,
-        name: cleanText(item.name, 'Untitled Spotify Playlist'),
-        description: item.description ? cleanText(item.description) : null,
-        artworkUrl: pickBestSpotifyImage(item.images),
-        ownerName: cleanText(item.owner?.display_name, 'Spotify User'),
-        trackCount: item.tracks?.total ?? item.items?.total ?? 0,
-        isPublic: item.public ?? null,
-        uri: item.uri || `spotify:playlist:${item.id}`,
-        externalUrl: validateSafeExternalPlaybackUrl(item.external_urls?.spotify),
-      }));
+    const items: NormalizedSpotifyPlaylistTrackItem[] = [];
+    let skippedUnavailableCount = 0;
+
+    for (const entry of raw.items ?? []) {
+      const candidate = entry?.track ?? entry?.item;
+      if (!candidate || !isValidSpotifyBase62Id(candidate.id)) {
+        skippedUnavailableCount += 1;
+        continue;
+      }
+      const mapped = this.mapTrack(candidate);
+      items.push({
+        id: candidate.id,
+        title: mapped.title,
+        artist: mapped.artist,
+        album: mapped.album,
+        durationSec: mapped.duration,
+        isrc: mapped.isrc ?? null,
+        artworkUrl: mapped.artworkUrl,
+      });
+    }
+
+    const total = typeof raw.total === 'number' ? raw.total : offset + items.length;
+    const rawCount = (raw.items ?? []).length;
+    const hasMore = Boolean(raw.next) && rawCount > 0 && offset + rawCount < total;
+
+    return {
+      playlistId: cleanId,
+      items,
+      offset,
+      limit,
+      total,
+      hasMore,
+      nextOffset: hasMore ? offset + rawCount : null,
+      skippedUnavailableCount,
+    };
   }
 
   async getPlaylist(

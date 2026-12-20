@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js api/index.mjs",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/services/music/__tests__/*.test.ts src/services/playback/__tests__/*.test.ts src/services/supabase/__tests__/*.test.ts src/services/monitoring/__tests__/*.test.ts src/services/personalization/__tests__/*.test.ts"
+    "test": "tsx --test src/services/music/__tests__/*.test.ts src/services/playback/__tests__/*.test.ts src/services/supabase/__tests__/*.test.ts src/services/monitoring/__tests__/*.test.ts src/services/personalization/__tests__/*.test.ts src/services/import/__tests__/*.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

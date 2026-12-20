@@ -98,6 +98,34 @@ export interface Album {
   readonly sourceUrl: string | null;
 }
 
+export type ImportSourceProvider = 'spotify' | 'youtube';
+
+export type ImportMatchStatus =
+  | 'matched'
+  | 'unmatched'
+  | 'duplicate'
+  | 'needs_review';
+
+export type PlaylistImportState = 'completed' | 'partial' | 'in_progress';
+
+export interface ImportedTrackRecord {
+  readonly position: number;
+  readonly source: ImportSourceProvider;
+  readonly sourceTrackId: string;
+  readonly title: string;
+  readonly artist: string;
+  readonly album: string | null;
+  readonly durationSec: number | null;
+  readonly isrc: string | null;
+  readonly artworkUrl: string | null;
+  readonly matchStatus: ImportMatchStatus;
+  readonly matchConfidence: number | null;
+  readonly matchReason: string | null;
+  readonly matchedTrackId: string | null;
+  readonly matchedProviderId: string | null;
+  readonly matchedProviderTrackId: string | null;
+}
+
 export interface Playlist {
   readonly id: string;
   readonly name: string;
@@ -108,6 +136,13 @@ export interface Playlist {
   readonly isPublic?: boolean;
   readonly cloudSyncState?: 'local' | 'synced' | 'pending';
   readonly trackIds: readonly string[];
+  readonly source?: ImportSourceProvider | null;
+  readonly sourcePlaylistId?: string | null;
+  readonly sourceUrl?: string | null;
+  readonly sourceOwnerName?: string | null;
+  readonly importedAt?: string | null;
+  readonly importStatus?: PlaylistImportState | null;
+  readonly importedTracks?: readonly ImportedTrackRecord[];
   readonly createdAt: string;
   readonly updatedAt: string;
 }
