@@ -62,7 +62,7 @@ export interface EqualizerSupportReport {
 
 /**
  * Honest capability assessment for the 5-band Equalizer.
- * Never claims DSP works on embedded iframes (YouTube/SoundCloud/Archive embed),
+ * Never claims DSP works on embedded iframes (YouTube/Archive embed),
  * external links, simulated demo playback, or unsupported mobile audio engines.
  */
 export function checkEqualizerSupport(params: {

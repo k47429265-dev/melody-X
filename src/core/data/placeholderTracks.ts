@@ -40,22 +40,6 @@ export const PLANNED_PROVIDERS: readonly ProviderInfo[] = [
     },
   },
   {
-    id: 'soundcloud',
-    name: 'SoundCloud',
-    integrationPhase: 'Phase 6',
-    status: 'scheduled',
-    playbackStrategy: 'Official API & authorized Widget embed',
-    policySummary: 'Respects artist stream permissions, regional rules, and SoundCloud API terms.',
-    capabilities: {
-      supportsSearch: true,
-      supportsDirectAudio: false,
-      supportsOfficialEmbed: true,
-      supportsSeek: true,
-      supportsVolumeControl: true,
-      requiresApiKey: true,
-    },
-  },
-  {
     id: 'youtube',
     name: 'YouTube / YouTube Music',
     integrationPhase: 'Phase 6',
@@ -97,13 +81,13 @@ export const DEVELOPMENT_ROADMAP: readonly PhaseMilestone[] = [
     phase: 3,
     title: 'Central Music Discovery Engine',
     status: 'completed',
-    summary: 'Modular provider adapters (Internet Archive, Jamendo, YouTube, SoundCloud, Mock), normalized models, conservative deduplication, and server-side discovery proxy.',
+    summary: 'Modular provider adapters (Internet Archive, Jamendo, YouTube, Mock), normalized models, conservative deduplication, and server-side discovery proxy.',
   },
   {
     phase: 4,
     title: 'Unified Audio Playback Engine',
     status: 'completed',
-    summary: 'Centralized PlaybackManager, PlaybackQueue, HTML5 direct audio (Archive & Jamendo), official YouTube/SoundCloud/Archive embeds, capability-aware UI, and Expo expo-audio bridge.',
+    summary: 'Centralized PlaybackManager, PlaybackQueue, HTML5 direct audio (Archive & Jamendo), official YouTube/Archive embeds, capability-aware UI, and Expo expo-audio bridge.',
   },
   {
     phase: 5,
@@ -116,7 +100,7 @@ export const DEVELOPMENT_ROADMAP: readonly PhaseMilestone[] = [
     title: 'Advanced Provider Integrations',
     status: 'completed',
     summary:
-      'Expanded modular provider ecosystem (Internet Archive, Audius, Openverse Audio, Wikimedia Commons, Jamendo, YouTube, SoundCloud), normalized licensing/rights metadata, health monitoring, TTL search caching, sorting, and Source Management UI.',
+      'Expanded modular provider ecosystem (Internet Archive, Audius, Openverse Audio, Wikimedia Commons, Jamendo, YouTube), normalized licensing/rights metadata, health monitoring, TTL search caching, sorting, and Source Management UI.',
   },
   {
     phase: 7,

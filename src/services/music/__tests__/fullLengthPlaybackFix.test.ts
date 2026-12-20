@@ -42,7 +42,7 @@ describe('Full-Length Playback Resolution & 30s Preview Prevention', () => {
       availability: 'available',
     });
     const nonYouTubeEmbed = scorePlaybackSourcePriority({
-      providerId: 'soundcloud',
+      providerId: 'archive',
       playbackType: 'official-embed',
       availability: 'available',
     });

@@ -12,7 +12,6 @@ import { JioSaavnProvider } from './providers/jiosaavn/JioSaavnProvider.ts';
 import { MockProvider } from './providers/mock/MockProvider.ts';
 import { OpenverseProvider } from './providers/openverse/OpenverseProvider.ts';
 import { RadioBrowserProvider } from './providers/radiobrowser/RadioBrowserProvider.ts';
-import { SoundCloudProvider } from './providers/soundcloud/SoundCloudProvider.ts';
 import { SpotifyProvider } from './providers/spotify/SpotifyProvider.ts';
 import { WikimediaProvider } from './providers/wikimedia/WikimediaProvider.ts';
 import { YouTubeProvider } from './providers/youtube/YouTubeProvider.ts';
@@ -120,16 +119,6 @@ export function createMusicEngine(options: CreateMusicEngineOptions = {}): {
       fetchFn: options.fetchFn,
     }),
     settings.enabledProviders.youtube,
-  );
-
-  registry.register(
-    new SoundCloudProvider({
-      clientId: settings.credentials.soundcloudClientId,
-      clientSecret: settings.credentials.soundcloudClientSecret,
-      enabled: settings.enabledProviders.soundcloud,
-      fetchFn: options.fetchFn,
-    }),
-    settings.enabledProviders.soundcloud,
   );
 
   registry.register(

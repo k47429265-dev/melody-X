@@ -16,7 +16,6 @@ const PROVIDER_LABELS: Record<MusicProviderId, string> = {
   spotify: 'Spotify',
   jamendo: 'Jamendo',
   youtube: 'YouTube',
-  soundcloud: 'SoundCloud',
   mock: 'Local Mock',
 };
 
@@ -31,7 +30,6 @@ const PROVIDER_SHORT_STYLES: Record<MusicProviderId, string> = {
   spotify: 'border-green-500/35 bg-green-500/15 text-green-300',
   jamendo: 'border-violet-500/30 bg-violet-500/10 text-violet-300',
   youtube: 'border-rose-500/30 bg-rose-500/10 text-rose-300',
-  soundcloud: 'border-amber-500/30 bg-amber-500/10 text-amber-300',
   mock: 'border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] text-[var(--text-muted)]',
 };
 

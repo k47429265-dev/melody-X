@@ -89,15 +89,6 @@ const sampleYoutubeTrack: OfflineTrackWithRights = {
   embedUrl: 'https://www.youtube-nocookie.com/embed/abc12345678',
 };
 
-const sampleSoundCloudTrack: OfflineTrackWithRights = {
-  ...MOCK_TRACKS[2],
-  id: 'soundcloud:998877',
-  providerId: 'soundcloud',
-  playbackMethod: 'official-embed',
-  availabilityStatus: 'available',
-  streamUrl: 'https://soundcloud.com/artist/track',
-};
-
 // ============================================================================
 // 1. Smart Music Recommendations
 // ============================================================================
@@ -281,14 +272,6 @@ test('WebAudioEqualizer clamps gains safely and reports honest platform/provider
   assert.match(ytEmbed.reason, /embedded/i);
   assert.doesNotMatch(ytEmbed.reason, /YouTube/i);
 
-  const scEmbed = checkEqualizerSupport({
-    playbackMode: 'official-embed',
-    providerId: 'soundcloud',
-    platform: 'web',
-    webAudioAvailable: true,
-  });
-  assert.equal(scEmbed.supported, false);
-
   const demoMode = checkEqualizerSupport({
     playbackMode: 'mock-demo',
     providerId: 'placeholder',
@@ -458,9 +441,8 @@ test('OfflineDownloadManager strictly enforces provider/license eligibility and 
   assert.equal(archiveCheck.eligible, true);
   assert.equal(archiveCheck.allowlistedProvider, 'internet-archive');
 
-  // Strictly blocked: YouTube, SoundCloud, Demo placeholder, Prohibited redistribution, Unverified Audius, Non-allowlisted host
+  // Strictly blocked: YouTube, Demo placeholder, Prohibited redistribution, Unverified Audius, Non-allowlisted host
   assert.equal(checkOfflineEligibility(sampleYoutubeTrack).eligible, false);
-  assert.equal(checkOfflineEligibility(sampleSoundCloudTrack).eligible, false);
   assert.equal(checkOfflineEligibility(MOCK_TRACKS[0]).eligible, false);
 
   const prohibitedTrack: OfflineTrackWithRights = {

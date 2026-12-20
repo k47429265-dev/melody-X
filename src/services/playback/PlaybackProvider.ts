@@ -15,7 +15,7 @@ export interface PlaybackLoadOptions {
 /**
  * Shared adapter interface implemented by every playback engine
  * (Direct Audio, Internet Archive, Jamendo, YouTube Official Embed,
- * SoundCloud Official Widget, Demo Simulation).
+ * Demo Simulation).
  */
 export interface PlaybackAdapter {
   readonly id: string;

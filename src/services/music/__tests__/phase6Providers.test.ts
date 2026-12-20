@@ -18,7 +18,6 @@ import {
   parseRetryAfterSeconds,
   ProviderHealthMonitor,
   SearchCache,
-  SoundCloudProvider,
   stripHtmlToPlainText,
   UNAVAILABLE_RESEARCHED_PROVIDERS,
   WikimediaProvider,
@@ -508,10 +507,11 @@ describe('Phase 6 Advanced Music Provider Integrations', () => {
       assert.equal(wikimediaAdapter.id, 'wikimedia-playback');
     });
 
-    it('registers all 8 providers in createMusicEngine and documents unavailable platforms', () => {
+    it('registers all active providers in createMusicEngine and documents unavailable platforms', () => {
       const settings = loadServerProviderSettings();
       const { engine } = createMusicEngine({ settings });
       const ids = engine.getProviders().map((p) => p.id);
+      assert.equal(ids.includes('soundcloud' as never), false, 'soundcloud must be completely removed');
       for (const expected of [
         'archive',
         'audius',
@@ -519,7 +519,6 @@ describe('Phase 6 Advanced Music Provider Integrations', () => {
         'wikimedia',
         'jamendo',
         'youtube',
-        'soundcloud',
         'mock',
       ] as const) {
         assert.ok(ids.includes(expected), `Missing registered provider: ${expected}`);
@@ -534,7 +533,6 @@ describe('Phase 6 Advanced Music Provider Integrations', () => {
       assert.ok(new InternetArchiveProvider().getProviderInfo().licensingSummary);
       assert.ok(new JamendoProvider().getProviderInfo().licensingSummary);
       assert.ok(new YouTubeProvider().getProviderInfo().licensingSummary);
-      assert.ok(new SoundCloudProvider().getProviderInfo().licensingSummary);
     });
   });
 

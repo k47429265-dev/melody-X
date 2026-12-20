@@ -218,34 +218,6 @@ export function buildOfficialYouTubeEmbedUrl(videoId: string): string | null {
 }
 
 /**
- * Validates and builds an official SoundCloud Widget embed URL.
- */
-export function buildOfficialSoundCloudEmbedUrl(
-  sourceUrl?: string | null,
-  embedUrl?: string | null,
-): string | null {
-  const candidate = sourceUrl ?? embedUrl;
-  const parsed = parseSafeHttpUrl(candidate);
-  if (!parsed) return null;
-
-  if (parsed.hostname.toLowerCase() === 'w.soundcloud.com') {
-    const innerUrl = parsed.searchParams.get('url');
-    const innerParsed = parseSafeHttpUrl(innerUrl);
-    if (!innerParsed || !isAllowedHostSuffix(innerParsed.hostname, ['soundcloud.com'])) {
-      return null;
-    }
-    return `https://w.soundcloud.com/player/?url=${encodeURIComponent(innerParsed.toString())}&auto_play=true&visual=true&show_teaser=false`;
-  }
-
-  if (isAllowedHostSuffix(parsed.hostname, ['soundcloud.com'])) {
-    parsed.protocol = 'https:';
-    return `https://w.soundcloud.com/player/?url=${encodeURIComponent(parsed.toString())}&auto_play=true&visual=true&show_teaser=false`;
-  }
-
-  return null;
-}
-
-/**
  * Validates an Internet Archive official embed URL.
  */
 export function buildOfficialArchiveEmbedUrl(identifierOrUrl: string): string | null {

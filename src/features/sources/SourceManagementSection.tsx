@@ -39,7 +39,6 @@ const ACTIVE_PROVIDER_SET = new Set<string>(ACTIVE_DEFAULT_PROVIDER_IDS);
 const ACTIVE_ORDER: Record<string, number> = {
   audius: 0,
   jiosaavn: 1,
-  soundcloud: 2,
 };
 
 const OPTIONAL_ORDER: Record<string, number> = {

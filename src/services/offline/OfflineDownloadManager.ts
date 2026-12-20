@@ -13,7 +13,7 @@ import type { PlayableTrack } from '../playback/PlaybackState';
  *   3. Pass strict host allowlist validation (`validateAuthorizedDirectAudioUrl`).
  *   4. Carry open redistribution rights (`public-domain` or `creative-commons`,
  *      never `prohibited` redistribution).
- * - Strictly BLOCKS YouTube, SoundCloud, embedded players, gated streams,
+ * - Strictly BLOCKS YouTube, embedded players, gated streams,
  *   restricted rights, and placeholder demo tracks.
  */
 
@@ -61,7 +61,6 @@ export function checkOfflineEligibility(
 ): OfflineEligibilityResult {
   if (
     track.providerId === 'youtube' ||
-    track.providerId === 'soundcloud' ||
     track.providerId === 'spotify' ||
     track.providerId === 'jiosaavn'
   ) {

@@ -109,9 +109,9 @@ function makeTrack(overrides: Partial<UnifiedTrack> = {}): UnifiedTrack {
   };
 }
 
-test('DEFAULT_PREFERRED_PROVIDERS enables only Audius, JioSaavn, and SoundCloud by default', () => {
-  assert.deepEqual([...ACTIVE_DEFAULT_PROVIDER_IDS], ['audius', 'jiosaavn', 'soundcloud']);
-  assert.deepEqual([...DEFAULT_PREFERRED_PROVIDERS], ['audius', 'jiosaavn', 'soundcloud']);
+test('DEFAULT_PREFERRED_PROVIDERS enables only Audius and JioSaavn by default', () => {
+  assert.deepEqual([...ACTIVE_DEFAULT_PROVIDER_IDS], ['audius', 'jiosaavn']);
+  assert.deepEqual([...DEFAULT_PREFERRED_PROVIDERS], ['audius', 'jiosaavn']);
 
   for (const optionalId of [
     'internet-archive',
@@ -176,7 +176,7 @@ test('hydrateCloudPreferences upgrades uncustomized legacy auto-all sets without
     });
     assert.deepEqual(
       usePreferencesStore.getState().preferredProviders,
-      ['audius', 'jiosaavn', 'soundcloud'],
+      ['audius', 'jiosaavn'],
     );
 
     // Custom selection must be preserved

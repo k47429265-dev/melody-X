@@ -14,7 +14,6 @@ export type ProviderId =
   | 'radiobrowser'
   | 'jiosaavn'
   | 'spotify'
-  | 'soundcloud'
   | 'youtube';
 
 export type PlaybackMethod =

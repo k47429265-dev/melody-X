@@ -31,7 +31,7 @@ export interface PlaybackControlsCapability {
 }
 
 export interface ActiveEmbedConfig {
-  readonly providerId: 'youtube' | 'soundcloud' | 'archive' | 'spotify';
+  readonly providerId: 'youtube' | 'archive' | 'spotify';
   readonly embedUrl: string;
   readonly videoId?: string;
   readonly spotifyTrackId?: string;

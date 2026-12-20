@@ -79,7 +79,6 @@ const KNOWN_REAL_PROVIDERS = new Set<MusicProviderId>([
   'spotify',
   'jamendo',
   'youtube',
-  'soundcloud',
 ]);
 
 function mapPreferenceIdsToEngineProviders(

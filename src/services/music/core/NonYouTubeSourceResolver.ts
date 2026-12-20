@@ -1,6 +1,5 @@
 import {
   buildOfficialArchiveEmbedUrl,
-  buildOfficialSoundCloudEmbedUrl,
   isPrivateHost,
   validateAuthorizedDirectAudioUrl,
   validateSafePublicHttpsAudioUrl,
@@ -28,7 +27,6 @@ export const NON_YOUTUBE_PLAYABLE_PROVIDERS: readonly MusicProviderId[] = [
   'wikimedia',
   'ccmixter',
   'radiobrowser',
-  'soundcloud',
 ];
 
 const DIRECT_AUDIO_ALLOWLISTED_PROVIDERS = new Set<string>([
@@ -105,9 +103,6 @@ export function validateProviderAudioOrEmbedUrl(params: {
   }
 
   if (params.playbackType === 'official-embed') {
-    if (lowerProvider === 'soundcloud') {
-      return buildOfficialSoundCloudEmbedUrl(params.sourceUrl, params.embedUrl);
-    }
     if (lowerProvider === 'archive' || lowerProvider === 'internet-archive') {
       return buildOfficialArchiveEmbedUrl(params.embedUrl ?? params.sourceUrl ?? '');
     }

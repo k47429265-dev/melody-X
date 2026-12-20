@@ -45,8 +45,6 @@ function mapProviderIdToPhase2(providerId: MusicProviderId): ProviderId {
       return 'jamendo';
     case 'youtube':
       return 'youtube';
-    case 'soundcloud':
-      return 'soundcloud';
     case 'mock':
       return 'placeholder';
   }

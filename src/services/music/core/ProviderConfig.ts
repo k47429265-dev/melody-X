@@ -3,8 +3,6 @@ import type { MusicProviderId, UnavailableProviderRecord } from './types.ts';
 export interface ProviderCredentialsConfig {
   readonly jamendoClientId?: string;
   readonly youtubeApiKey?: string;
-  readonly soundcloudClientId?: string;
-  readonly soundcloudClientSecret?: string;
   readonly openverseClientId?: string;
   readonly openverseClientSecret?: string;
   readonly spotifyClientId?: string;
@@ -91,8 +89,6 @@ function resolveDefaultTimeoutMs(): number {
 export function loadServerProviderSettings(): ProviderRuntimeSettings {
   const jamendoClientId = readEnv('JAMENDO_CLIENT_ID');
   const youtubeApiKey = readEnv('YOUTUBE_DATA_API_KEY');
-  const soundcloudClientId = readEnv('SOUNDCLOUD_CLIENT_ID');
-  const soundcloudClientSecret = readEnv('SOUNDCLOUD_CLIENT_SECRET');
   const openverseClientId = readEnv('OPENVERSE_CLIENT_ID');
   const openverseClientSecret = readEnv('OPENVERSE_CLIENT_SECRET');
   const spotifyClientId = readEnv('SPOTIFY_CLIENT_ID');
@@ -112,7 +108,6 @@ export function loadServerProviderSettings(): ProviderRuntimeSettings {
       spotify: true,
       jamendo: true,
       youtube: true,
-      soundcloud: true,
       mock: true,
     },
     defaultTimeoutMs: resolveDefaultTimeoutMs(),
@@ -121,8 +116,6 @@ export function loadServerProviderSettings(): ProviderRuntimeSettings {
     credentials: {
       jamendoClientId,
       youtubeApiKey,
-      soundcloudClientId,
-      soundcloudClientSecret,
       openverseClientId,
       openverseClientSecret,
       spotifyClientId,

@@ -318,11 +318,12 @@ describe('Free Zero-Key Providers & Spotify / YouTube Music Latest Charts', () =
     assert.equal(spotifyHits, 1);
   });
 
-  it('registers all 10 providers cleanly in createMusicEngine and preserves Phase 8.1 UI hygiene', () => {
+  it('registers all active providers cleanly in createMusicEngine and preserves Phase 8.1 UI hygiene', () => {
     const settings = loadServerProviderSettings();
     const { engine } = createMusicEngine({ settings });
     const ids = engine.getProviders().map((p) => p.id);
     assert.equal(ids.includes('itunes' as never), false, 'itunes must be completely removed');
+    assert.equal(ids.includes('soundcloud' as never), false, 'soundcloud must be completely removed');
     for (const expected of [
       'archive',
       'audius',
@@ -332,7 +333,6 @@ describe('Free Zero-Key Providers & Spotify / YouTube Music Latest Charts', () =
       'radiobrowser',
       'jamendo',
       'youtube',
-      'soundcloud',
       'mock',
     ] as const) {
       assert.ok(ids.includes(expected), `Missing registered provider: ${expected}`);

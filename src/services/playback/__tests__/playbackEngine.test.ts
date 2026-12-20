@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   buildOfficialArchiveEmbedUrl,
-  buildOfficialSoundCloudEmbedUrl,
   buildOfficialYouTubeEmbedUrl,
   extractValidYouTubeVideoId,
   validateAuthorizedDirectAudioUrl,
@@ -18,7 +17,6 @@ import {
   DirectAudioAdapter,
 } from '../../playback-adapters/direct-audio/DirectAudioAdapter';
 import { JamendoPlaybackAdapter } from '../../playback-adapters/jamendo/JamendoPlaybackAdapter';
-import { SoundCloudPlaybackAdapter } from '../../playback-adapters/soundcloud/SoundCloudPlaybackAdapter';
 import { YouTubePlaybackAdapter } from '../../playback-adapters/youtube/YouTubePlaybackAdapter';
 
 class FakeAudioElement implements AudioElementLike {
@@ -142,7 +140,7 @@ describe('Phase 4 Unified Audio Playback Engine', () => {
       assert.equal(validateSafeExternalPlaybackUrl('http://169.254.169.254/latest'), null);
     });
 
-    it('validates official YouTube, SoundCloud, and Archive embed URLs', () => {
+    it('validates official YouTube and Archive embed URLs', () => {
       const videoId = extractValidYouTubeVideoId(
         null,
         'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
@@ -150,16 +148,6 @@ describe('Phase 4 Unified Audio Playback Engine', () => {
       assert.equal(videoId, 'dQw4w9WgXcQ');
       assert.ok(buildOfficialYouTubeEmbedUrl('dQw4w9WgXcQ')?.includes('youtube.com/embed/dQw4w9WgXcQ'));
       assert.equal(buildOfficialYouTubeEmbedUrl('bad/../../id'), null);
-
-      assert.ok(
-        buildOfficialSoundCloudEmbedUrl('https://soundcloud.com/artist/track-1')?.startsWith(
-          'https://w.soundcloud.com/player/?url=',
-        ),
-      );
-      assert.equal(
-        buildOfficialSoundCloudEmbedUrl('https://not-soundcloud.example/track'),
-        null,
-      );
 
       assert.equal(
         buildOfficialArchiveEmbedUrl('DWK123'),
@@ -414,9 +402,11 @@ describe('Phase 4 Unified Audio Playback Engine', () => {
       await embedManager.dispose();
     });
 
-    it('handles YouTube official embed, SoundCloud widget, external-only, unsupported providers, and alternate source switching', async () => {
+    it('handles YouTube official embed, external-only, unsupported providers, and alternate source switching', async () => {
       const yt = new YouTubePlaybackAdapter();
-      const sc = new SoundCloudPlaybackAdapter();
+      const archive = new ArchivePlaybackAdapter({
+        resolveTrack: async () => null,
+      });
       const direct = new DirectAudioAdapter({
         audioFactory: () => new FakeAudioElement(),
       });
@@ -424,7 +414,7 @@ describe('Phase 4 Unified Audio Playback Engine', () => {
 
       const registry = new PlaybackRegistry();
       registry.register(yt);
-      registry.register(sc);
+      registry.register(archive);
       registry.register(jamendo);
 
       const manager = new PlaybackManager({ registry });
@@ -450,7 +440,7 @@ describe('Phase 4 Unified Audio Playback Engine', () => {
       assert.equal(manager.getSnapshot().status, 'error');
       assert.equal(manager.getSnapshot().error?.code, 'UNAVAILABLE_TRACK');
 
-      // Explicit alternate source switching from Jamendo direct-audio to SoundCloud widget
+      // Explicit alternate source switching from Jamendo direct-audio to Archive official embed
       const switchableTrack = makeTrack({
         id: 'jamendo:track:909',
         providerId: 'jamendo',
@@ -458,10 +448,10 @@ describe('Phase 4 Unified Audio Playback Engine', () => {
         streamUrl: 'https://mp3d.jamendo.com/?trackid=909',
         alternateSources: [
           {
-            id: 'soundcloud:track:777',
-            providerId: 'soundcloud',
-            providerTrackId: '777',
-            sourceUrl: 'https://soundcloud.com/artist/track-777',
+            id: 'archive:track:DWK123',
+            providerId: 'archive',
+            providerTrackId: 'DWK123',
+            sourceUrl: 'https://archive.org/details/DWK123',
             playbackType: 'official-embed',
             availability: 'available',
           },
@@ -470,19 +460,7 @@ describe('Phase 4 Unified Audio Playback Engine', () => {
       await manager.playTrack(switchableTrack);
       assert.equal(manager.getSnapshot().status, 'playing');
       await manager.switchAlternateSource(switchableTrack.alternateSources![0]);
-      assert.equal(manager.getSnapshot().activeEmbed?.providerId, 'soundcloud');
-
-      // SoundCloud widget
-      const scTrack = makeTrack({
-        id: 'soundcloud:track:777',
-        providerId: 'soundcloud',
-        providerTrackId: '777',
-        playbackMethod: 'official-embed',
-        streamUrl: null,
-        sourceUrl: 'https://soundcloud.com/artist/track-777',
-      });
-      await manager.playTrack(scTrack);
-      assert.equal(manager.getSnapshot().activeEmbed?.providerId, 'soundcloud');
+      assert.equal(manager.getSnapshot().activeEmbed?.providerId, 'archive');
 
       // External-only track
       const externalTrack = makeTrack({

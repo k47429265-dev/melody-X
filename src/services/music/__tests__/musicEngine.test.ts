@@ -14,7 +14,6 @@ import {
   parseFlexibleDuration,
   parseIsoDuration,
   sanitizeExternalUrl,
-  SoundCloudProvider,
   YouTubeProvider,
 } from '../index';
 import type { MusicProvider } from '../core/MusicProvider';
@@ -95,22 +94,12 @@ describe('Phase 3 Music Discovery Engine', () => {
     it('returns explicit unsupported results instead of fake data', async () => {
       const archive = new InternetArchiveProvider();
       const youtube = new YouTubeProvider({ apiKey: 'test-key' });
-      const soundcloud = new SoundCloudProvider({
-        clientId: 'sc-id',
-        clientSecret: 'sc-secret',
-      });
 
       const archiveArtists = await archive.searchArtists();
       assert.equal(archiveArtists.supported, false);
 
       const ytAlbums = await youtube.searchAlbums();
       assert.equal(ytAlbums.supported, false);
-
-      const scAlbums = await soundcloud.searchAlbums();
-      assert.equal(scAlbums.supported, false);
-
-      const scAlbumSingle = await soundcloud.getAlbum();
-      assert.equal(scAlbumSingle.supported, false);
     });
   });
 
@@ -246,54 +235,6 @@ describe('Phase 3 Music Discovery Engine', () => {
       }
     });
 
-    it('caches SoundCloud OAuth 2.1 tokens across consecutive searches', async () => {
-      let tokenCalls = 0;
-      const mockFetch: typeof fetch = async (input, init) => {
-        const url = String(input);
-        if (url.includes('secure.soundcloud.com/oauth/token')) {
-          tokenCalls += 1;
-          assert.equal(init?.method, 'POST');
-          return makeJsonResponse({
-            access_token: 'sc-live-token',
-            expires_in: 3600,
-          });
-        }
-        if (url.includes('api.soundcloud.com/tracks')) {
-          return makeJsonResponse({
-            collection: [
-              {
-                id: 777,
-                title: 'Analog Mist',
-                duration: 185000,
-                genre: 'Ambient',
-                permalink_url: 'https://soundcloud.com/artist/analog-mist',
-                access: 'playable',
-                user: { id: 19, username: 'Monolith Ensemble' },
-              },
-            ],
-            next_href: null,
-          });
-        }
-        return makeJsonResponse({}, 404);
-      };
-
-      const provider = new SoundCloudProvider({
-        clientId: 'sc-id',
-        clientSecret: 'sc-secret',
-        fetchFn: mockFetch,
-      });
-
-      const first = await provider.searchTracks({ query: 'analog', limit: 5, page: 1 });
-      const second = await provider.searchTracks({ query: 'mist', limit: 5, page: 1 });
-
-      assert.equal(tokenCalls, 1, 'OAuth token must be cached to respect SoundCloud limits');
-      assert.equal(first.supported, true);
-      assert.equal(second.supported, true);
-      if (first.supported) {
-        assert.equal(first.items[0].duration, 185);
-        assert.equal(first.items[0].playbackType, 'official-embed');
-      }
-    });
   });
 
   describe('4. Deduplication (Conservative Strategy)', () => {
@@ -335,13 +276,13 @@ describe('Phase 3 Music Discovery Engine', () => {
       });
 
       const trackDSameTitleDifferentArtist = normalizeTrack({
-        providerId: 'soundcloud',
-        providerTrackId: 'sc1',
+        providerId: 'audius',
+        providerTrackId: 'au1',
         title: 'Dusk Over Basalt',
         artist: 'Another Artist',
         duration: 248,
-        sourceUrl: 'https://soundcloud.com/other/dusk',
-        playbackType: 'official-embed',
+        sourceUrl: 'https://audius.co/other/dusk',
+        playbackType: 'direct-audio',
         availability: 'available',
       });
 

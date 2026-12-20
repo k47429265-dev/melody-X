@@ -16,7 +16,6 @@ export type MusicProviderId =
   | 'jiosaavn'
   | 'spotify'
   | 'youtube'
-  | 'soundcloud'
   | 'mock';
 
 export type MusicEntityType = 'track' | 'album' | 'artist';

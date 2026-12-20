@@ -601,7 +601,6 @@ var GENERIC_ALBUM_LABELS = /* @__PURE__ */ new Set([
   "internet archive release",
   "jamendo release",
   "youtube release",
-  "soundcloud release",
   "audius release",
   "openverse release",
   "wikimedia release",
@@ -1506,24 +1505,6 @@ function buildOfficialYouTubeEmbedUrl(videoId) {
   if (!YOUTUBE_VIDEO_ID_PATTERN.test(videoId)) return null;
   return `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?enablejsapi=1&rel=0&modestbranding=1`;
 }
-function buildOfficialSoundCloudEmbedUrl(sourceUrl, embedUrl) {
-  const candidate = sourceUrl ?? embedUrl;
-  const parsed = parseSafeHttpUrl(candidate);
-  if (!parsed) return null;
-  if (parsed.hostname.toLowerCase() === "w.soundcloud.com") {
-    const innerUrl = parsed.searchParams.get("url");
-    const innerParsed = parseSafeHttpUrl(innerUrl);
-    if (!innerParsed || !isAllowedHostSuffix(innerParsed.hostname, ["soundcloud.com"])) {
-      return null;
-    }
-    return `https://w.soundcloud.com/player/?url=${encodeURIComponent(innerParsed.toString())}&auto_play=true&visual=true&show_teaser=false`;
-  }
-  if (isAllowedHostSuffix(parsed.hostname, ["soundcloud.com"])) {
-    parsed.protocol = "https:";
-    return `https://w.soundcloud.com/player/?url=${encodeURIComponent(parsed.toString())}&auto_play=true&visual=true&show_teaser=false`;
-  }
-  return null;
-}
 function buildOfficialArchiveEmbedUrl(identifierOrUrl) {
   const parsed = parseSafeHttpUrl(identifierOrUrl);
   if (parsed) {
@@ -2349,8 +2330,6 @@ function resolveDefaultTimeoutMs() {
 function loadServerProviderSettings() {
   const jamendoClientId = readEnv("JAMENDO_CLIENT_ID");
   const youtubeApiKey = readEnv("YOUTUBE_DATA_API_KEY");
-  const soundcloudClientId = readEnv("SOUNDCLOUD_CLIENT_ID");
-  const soundcloudClientSecret = readEnv("SOUNDCLOUD_CLIENT_SECRET");
   const openverseClientId = readEnv("OPENVERSE_CLIENT_ID");
   const openverseClientSecret = readEnv("OPENVERSE_CLIENT_SECRET");
   const spotifyClientId = readEnv("SPOTIFY_CLIENT_ID");
@@ -2369,7 +2348,6 @@ function loadServerProviderSettings() {
       spotify: true,
       jamendo: true,
       youtube: true,
-      soundcloud: true,
       mock: true
     },
     defaultTimeoutMs: resolveDefaultTimeoutMs(),
@@ -2378,8 +2356,6 @@ function loadServerProviderSettings() {
     credentials: {
       jamendoClientId,
       youtubeApiKey,
-      soundcloudClientId,
-      soundcloudClientSecret,
       openverseClientId,
       openverseClientSecret,
       spotifyClientId,
@@ -6859,283 +6835,10 @@ var RadioBrowserProvider = class {
   }
 };
 
-// src/services/music/providers/soundcloud/SoundCloudProvider.ts
-var SOUNDCLOUD_TOKEN_URL = "https://secure.soundcloud.com/oauth/token";
-var SOUNDCLOUD_API_BASE = "https://api.soundcloud.com";
-function encodeBasicCredentials(clientId, clientSecret) {
-  const raw = `${clientId}:${clientSecret}`;
-  if (typeof Buffer !== "undefined") {
-    return Buffer.from(raw, "utf8").toString("base64");
-  }
-  return btoa(raw);
-}
-function upgradeSoundCloudArtwork(url) {
-  if (!url) return null;
-  return url.replace("-large.", "-t500x500.");
-}
-var SoundCloudProvider = class {
-  constructor(options = {}) {
-    this.id = "soundcloud";
-    this.tokenCache = null;
-    this.clientId = options.clientId?.trim() || void 0;
-    this.clientSecret = options.clientSecret?.trim() || void 0;
-    this.enabled = options.enabled ?? true;
-    this.fetchFn = options.fetchFn ?? fetch;
-  }
-  getCapabilities() {
-    return {
-      searchTracks: true,
-      searchAlbums: false,
-      searchArtists: true,
-      getTrack: true,
-      getAlbum: false,
-      getArtist: true,
-      pagination: true,
-      directAudioMetadata: false,
-      officialEmbed: true
-    };
-  }
-  getProviderInfo() {
-    const configured = Boolean(this.clientId && this.clientSecret);
-    return {
-      id: this.id,
-      displayName: "SoundCloud",
-      description: "Official SoundCloud OAuth 2.1 API track & creator discovery (official embed / permitted playback only).",
-      officialDocsUrl: "https://developers.soundcloud.com/docs/api/guide",
-      integrationStatus: configured ? "configured-and-tested" : "implemented-not-configured",
-      lifecycleStatus: configured ? "configured" : "requires-credentials",
-      licensingSummary: "Respects per-track SoundCloud license metadata; playback strictly uses the official SoundCloud Widget embed (no stream scraping).",
-      attributionPolicy: "Displays creator username, track title, and canonical SoundCloud permalink.",
-      rateLimitSummary: "Strict OAuth token limits (50/12h per app, 30/hr per IP); tokens are cached in server memory.",
-      enabled: this.enabled,
-      configured,
-      requiresCredentials: true,
-      requiredEnvVars: ["SOUNDCLOUD_CLIENT_ID", "SOUNDCLOUD_CLIENT_SECRET"],
-      limitations: [
-        "Requires registered SoundCloud OAuth 2.1 Client Credentials (SOUNDCLOUD_CLIENT_ID & SOUNDCLOUD_CLIENT_SECRET); new developer app registration is restricted by SoundCloud.",
-        "OAuth tokens are cached in server memory to respect SoundCloud strict token rate limits.",
-        "No scraping or unauthorized stream extraction; playback uses the official SoundCloud embed widget only.",
-        "SoundCloud does not provide a canonical album catalog endpoint (searchAlbums/getAlbum return unsupported)."
-      ],
-      isMock: false,
-      capabilities: this.getCapabilities()
-    };
-  }
-  async searchTracks(params) {
-    const offset = (params.page - 1) * params.limit;
-    const raw = await this.apiRequest(
-      "/tracks",
-      {
-        q: params.query,
-        limit: String(params.limit),
-        offset: String(offset),
-        linked_partitioning: "true",
-        access: "playable,preview"
-      },
-      params.signal
-    );
-    const list = Array.isArray(raw) ? raw : raw.collection ?? [];
-    const hasMore = Array.isArray(raw) ? list.length === params.limit : Boolean(raw.next_href);
-    return {
-      supported: true,
-      items: list.map((item) => this.mapTrack(item)),
-      hasMore
-    };
-  }
-  async searchAlbums() {
-    return unsupportedListResult(
-      "SoundCloud exposes playlists/sets rather than a canonical album catalog; album search is unsupported."
-    );
-  }
-  async searchArtists(params) {
-    const offset = (params.page - 1) * params.limit;
-    const raw = await this.apiRequest(
-      "/users",
-      {
-        q: params.query,
-        limit: String(params.limit),
-        offset: String(offset),
-        linked_partitioning: "true"
-      },
-      params.signal
-    );
-    const list = Array.isArray(raw) ? raw : raw.collection ?? [];
-    const hasMore = Array.isArray(raw) ? list.length === params.limit : Boolean(raw.next_href);
-    return {
-      supported: true,
-      items: list.map((user) => this.mapArtist(user)),
-      hasMore
-    };
-  }
-  async getTrack(providerTrackId, signal) {
-    const raw = await this.apiRequest(
-      `/tracks/${encodeURIComponent(providerTrackId)}`,
-      {},
-      signal
-    );
-    return { supported: true, item: raw?.id ? this.mapTrack(raw) : null };
-  }
-  async getAlbum() {
-    return unsupportedSingleResult(
-      "SoundCloud does not provide a canonical album catalog endpoint."
-    );
-  }
-  async getArtist(providerArtistId, signal) {
-    const raw = await this.apiRequest(
-      `/users/${encodeURIComponent(providerArtistId)}`,
-      {},
-      signal
-    );
-    return { supported: true, item: raw?.id ? this.mapArtist(raw) : null };
-  }
-  async getAccessToken(signal) {
-    if (!this.clientId || !this.clientSecret) {
-      throw new MusicEngineError({
-        code: "PROVIDER_NOT_CONFIGURED",
-        message: "SoundCloud requires SOUNDCLOUD_CLIENT_ID and SOUNDCLOUD_CLIENT_SECRET on the server.",
-        providerId: this.id
-      });
-    }
-    if (this.tokenCache && Date.now() < this.tokenCache.expiresAtMs) {
-      return this.tokenCache.accessToken;
-    }
-    const basic = encodeBasicCredentials(this.clientId, this.clientSecret);
-    const response = await this.fetchFn(SOUNDCLOUD_TOKEN_URL, {
-      method: "POST",
-      headers: {
-        Authorization: `Basic ${basic}`,
-        "Content-Type": "application/x-www-form-urlencoded",
-        Accept: "application/json; charset=utf-8"
-      },
-      body: "grant_type=client_credentials",
-      signal
-    });
-    if (!response.ok) {
-      throw classifyHttpStatus(response.status, this.id, "SoundCloud");
-    }
-    const tokenPayload = await response.json();
-    if (!tokenPayload?.access_token) {
-      throw new MusicEngineError({
-        code: "MALFORMED_RESPONSE",
-        message: "SoundCloud OAuth token response did not contain an access token.",
-        providerId: this.id
-      });
-    }
-    const ttlSec = Math.max(60, (tokenPayload.expires_in ?? 3600) - 60);
-    this.tokenCache = {
-      accessToken: tokenPayload.access_token,
-      expiresAtMs: Date.now() + ttlSec * 1e3
-    };
-    return this.tokenCache.accessToken;
-  }
-  async apiRequest(path, queryParams, signal) {
-    const token = await this.getAccessToken(signal);
-    const url = new URL(`${SOUNDCLOUD_API_BASE}${path}`);
-    for (const [key, value] of Object.entries(queryParams)) {
-      if (value) url.searchParams.set(key, value);
-    }
-    const response = await this.fetchFn(url.toString(), {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/json; charset=utf-8"
-      },
-      signal
-    });
-    if (response.status === 401) {
-      this.tokenCache = null;
-    }
-    if (!response.ok) {
-      throw classifyHttpStatus(
-        response.status,
-        this.id,
-        "SoundCloud",
-        response.headers.get("Retry-After")
-      );
-    }
-    const payload = await response.json();
-    if (!payload || typeof payload !== "object") {
-      throw new MusicEngineError({
-        code: "MALFORMED_RESPONSE",
-        message: "SoundCloud API returned an unreadable payload.",
-        providerId: this.id
-      });
-    }
-    return payload;
-  }
-  mapTrack(raw) {
-    const durationSec = typeof raw.duration === "number" && Number.isFinite(raw.duration) && raw.duration > 0 ? Math.round(raw.duration / 1e3) : null;
-    let availability = "available";
-    if (raw.access === "blocked") {
-      availability = "region-restricted";
-    } else if (raw.streamable === false && raw.access !== "playable") {
-      availability = "unavailable";
-    }
-    const title = raw.title ?? "Untitled SoundCloud Track";
-    const artist = raw.user?.username ?? raw.user?.full_name ?? "SoundCloud Creator";
-    const playbackPermission = raw.permalink_url ? "official-embed-only" : "external-link-only";
-    const rights = parseCreativeCommonsOrPdRights({
-      licenseCode: raw.license,
-      creator: artist,
-      title,
-      playbackPermission,
-      verificationStatus: "unverified",
-      sourceNotice: "License reported by SoundCloud creator; playback runs through the official SoundCloud Widget."
-    }) ?? buildProviderRestrictedRights({
-      providerName: "SoundCloud",
-      playbackPermission,
-      licenseName: "SoundCloud All Rights Reserved (Official Embed Only)",
-      licenseUrl: "https://soundcloud.com/terms-of-use",
-      attributionText: `"${title}" by ${artist} on SoundCloud`
-    });
-    return normalizeTrack({
-      providerId: this.id,
-      providerTrackId: String(raw.id),
-      title,
-      artist,
-      artistId: raw.user?.id != null ? String(raw.user.id) : null,
-      album: null,
-      albumId: null,
-      artworkUrl: upgradeSoundCloudArtwork(raw.artwork_url ?? raw.user?.avatar_url),
-      duration: durationSec,
-      releaseDate: raw.created_at ? raw.created_at.slice(0, 10) : null,
-      genre: raw.genre ?? null,
-      sourceUrl: raw.permalink_url ?? null,
-      playbackType: raw.permalink_url ? "official-embed" : "external-link",
-      availability,
-      explicit: false,
-      rights,
-      metadata: {
-        urn: raw.urn ?? null,
-        access: raw.access ?? null,
-        license: raw.license ?? null,
-        widgetEmbedUrl: raw.permalink_url ? `https://w.soundcloud.com/player/?url=${encodeURIComponent(raw.permalink_url)}` : null
-      }
-    });
-  }
-  mapArtist(raw) {
-    return normalizeArtist({
-      providerId: this.id,
-      providerArtistId: String(raw.id),
-      name: raw.username ?? raw.full_name ?? "SoundCloud Creator",
-      artworkUrl: upgradeSoundCloudArtwork(raw.avatar_url),
-      biography: raw.description ?? null,
-      genres: [],
-      albums: [],
-      sourceUrl: raw.permalink_url ?? null,
-      metadata: {
-        urn: raw.urn ?? null,
-        city: raw.city ?? null,
-        country: raw.country ?? null
-      }
-    });
-  }
-};
-
 // src/services/music/providers/spotify/SpotifyProvider.ts
 var SPOTIFY_TOKEN_URL = "https://accounts.spotify.com/api/token";
 var SPOTIFY_API_BASE = "https://api.spotify.com/v1";
-function encodeBasicCredentials2(clientId, clientSecret) {
+function encodeBasicCredentials(clientId, clientSecret) {
   const raw = `${clientId}:${clientSecret}`;
   if (typeof Buffer !== "undefined") {
     return Buffer.from(raw, "utf8").toString("base64");
@@ -7524,7 +7227,7 @@ var SpotifyProvider = class {
     if (this.tokenCache && Date.now() < this.tokenCache.expiresAtMs) {
       return this.tokenCache.accessToken;
     }
-    const basic = encodeBasicCredentials2(this.clientId, this.clientSecret);
+    const basic = encodeBasicCredentials(this.clientId, this.clientSecret);
     const response = await this.fetchFn(SPOTIFY_TOKEN_URL, {
       method: "POST",
       headers: {
@@ -8340,15 +8043,6 @@ function createMusicEngine(options = {}) {
     settings.enabledProviders.youtube
   );
   registry.register(
-    new SoundCloudProvider({
-      clientId: settings.credentials.soundcloudClientId,
-      clientSecret: settings.credentials.soundcloudClientSecret,
-      enabled: settings.enabledProviders.soundcloud,
-      fetchFn: options.fetchFn
-    }),
-    settings.enabledProviders.soundcloud
-  );
-  registry.register(
     new MockProvider({
       enabled: settings.enabledProviders.mock
     }),
@@ -8395,9 +8089,6 @@ function validateProviderAudioOrEmbedUrl(params) {
     return validateAuthorizedDirectAudioUrl(params.streamUrl, mapped);
   }
   if (params.playbackType === "official-embed") {
-    if (lowerProvider === "soundcloud") {
-      return buildOfficialSoundCloudEmbedUrl(params.sourceUrl, params.embedUrl);
-    }
     if (lowerProvider === "archive" || lowerProvider === "internet-archive") {
       return buildOfficialArchiveEmbedUrl(params.embedUrl ?? params.sourceUrl ?? "");
     }
@@ -9751,7 +9442,6 @@ var ALLOWED_PROVIDERS = /* @__PURE__ */ new Set([
   "jamendo",
   "spotify",
   "youtube",
-  "soundcloud",
   "mock"
 ]);
 var ALLOWED_TYPES = /* @__PURE__ */ new Set(["track", "album", "artist"]);

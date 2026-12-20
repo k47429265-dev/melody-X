@@ -95,7 +95,6 @@ const ALLOWED_PROVIDERS = new Set<MusicProviderId>([
   'jamendo',
   'spotify',
   'youtube',
-  'soundcloud',
   'mock',
 ]);
 
@@ -1640,7 +1639,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     },
   );
 
-  // Authorized open-license offline audio fetch (strict allowlisted hosts only — blocks YouTube/SoundCloud/private IPs)
+  // Authorized open-license offline audio fetch (strict allowlisted hosts only — blocks YouTube/private IPs)
   const ALLOWED_OFFLINE_PROVIDERS = new Set([
     'internet-archive',
     'jamendo',

@@ -81,7 +81,6 @@ const GENERIC_ALBUM_LABELS = new Set([
   'internet archive release',
   'jamendo release',
   'youtube release',
-  'soundcloud release',
   'audius release',
   'openverse release',
   'wikimedia release',

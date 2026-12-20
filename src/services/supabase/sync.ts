@@ -739,7 +739,7 @@ export class CloudSyncEngine {
           defaultVolume: Number(payload.defaultVolume ?? 0.78),
           preferredProviders: Array.isArray(payload.preferredProviders)
             ? (payload.preferredProviders as string[])
-            : ['internet-archive', 'jamendo', 'youtube', 'soundcloud'],
+            : ['audius', 'jiosaavn'],
         });
         return;
     }

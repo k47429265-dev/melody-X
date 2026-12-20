@@ -528,7 +528,6 @@ describe('JioSaavn, Spotify Web API, and yt-dlp Compliance Integration', () => {
             jamendo: false,
             spotify: false,
             youtube: false,
-            soundcloud: false,
             mock: false,
           },
           defaultTimeoutMs: 4000,

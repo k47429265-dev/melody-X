@@ -108,7 +108,7 @@ function makeStubProvider(options: {
       getArtist: false,
       pagination: false,
       directAudioMetadata: options.id !== 'youtube',
-      officialEmbed: options.id === 'youtube' || options.id === 'soundcloud',
+      officialEmbed: options.id === 'youtube',
     }),
     getProviderInfo: () => ({
       id: options.id,
@@ -136,7 +136,7 @@ function makeStubProvider(options: {
         getArtist: false,
         pagination: false,
         directAudioMetadata: options.id !== 'youtube',
-        officialEmbed: options.id === 'youtube' || options.id === 'soundcloud',
+        officialEmbed: options.id === 'youtube',
       },
     }),
     searchTracks:

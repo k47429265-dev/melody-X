@@ -117,23 +117,23 @@ test('matches same recording across providers despite formatting, diacritics, To
     metadata: { embedUrl: 'https://www.youtube-nocookie.com/embed/yt55' },
   });
 
-  const soundcloudTrack = makeUnifiedTrack({
-    id: 'soundcloud:sc55',
-    providerId: 'soundcloud',
-    providerTrackId: 'sc55',
+  const archiveEmbedTrack = makeUnifiedTrack({
+    id: 'archive:ar55',
+    providerId: 'archive',
+    providerTrackId: 'ar55',
     title: 'Cafe del Mar [HD]',
     artist: 'Energy 52 Official',
     album: 'Cafe del Mar (Deluxe Edition)',
     duration: 233,
     playbackType: 'official-embed',
-    sourceUrl: 'https://soundcloud.com/energy52/cafe-del-mar',
-    metadata: { embedUrl: 'https://w.soundcloud.com/player/?url=sc55' },
+    sourceUrl: 'https://archive.org/details/ar55',
+    metadata: { embedUrl: 'https://archive.org/embed/ar55' },
   });
 
   assert.equal(areTrackRecordsSameRecording(jamendoTrack, youtubeTrack), true);
-  assert.equal(areTrackRecordsSameRecording(jamendoTrack, soundcloudTrack), true);
+  assert.equal(areTrackRecordsSameRecording(jamendoTrack, archiveEmbedTrack), true);
 
-  const deduped = deduplicateTracks([youtubeTrack, soundcloudTrack, jamendoTrack]);
+  const deduped = deduplicateTracks([youtubeTrack, archiveEmbedTrack, jamendoTrack]);
   assert.equal(deduped.items.length, 1);
   assert.equal(deduped.removedCount, 2);
 
@@ -215,8 +215,8 @@ test('keeps live, remix, acoustic, cover, and instrumental variants strictly sep
     duration: 222,
   });
   const remixA = makeUnifiedTrack({
-    id: 'soundcloud:remixA',
-    providerId: 'soundcloud',
+    id: 'openverse:remixA',
+    providerId: 'openverse',
     providerTrackId: 'remixA',
     title: 'Starlight (Solstice Remix)',
     artist: 'Echo Valley',

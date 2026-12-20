@@ -158,9 +158,7 @@ export function MiniPlayer() {
             <span className="truncate text-[11px] font-medium text-[var(--text-secondary)]">
               {activeEmbed.providerId === 'youtube'
                 ? 'YouTube Official Player'
-                : activeEmbed.providerId === 'soundcloud'
-                  ? 'SoundCloud Official Player'
-                  : 'Embedded Player'}
+                : 'Embedded Player'}
             </span>
             <div className="flex items-center gap-1 shrink-0">
               {safeExternalEmbedUrl && (

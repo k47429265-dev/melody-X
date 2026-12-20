@@ -19,7 +19,6 @@ export const MAX_PROVIDER_TIMEOUT_MS = 15_000;
 export const ACTIVE_DEFAULT_PROVIDER_IDS: readonly string[] = [
   'audius',
   'jiosaavn',
-  'soundcloud',
 ];
 
 /**
@@ -83,7 +82,8 @@ function migrateProvidersToV4(
   const storage = getStorageAdapter();
   const alreadyMigrated = storage.getItem(PROVIDER_DEFAULTS_V4_KEY) === '1';
   const cleaned = existing.filter(
-    (item): item is string => typeof item === 'string' && item !== 'itunes',
+    (item): item is string =>
+      typeof item === 'string' && item !== 'itunes' && item !== 'soundcloud',
   );
 
   if (alreadyMigrated) {
@@ -105,7 +105,7 @@ function migrateProvidersToV4(
     };
   }
 
-  // Upgrade uncustomized legacy "all enabled" lists to the fast 3-provider default
+  // Upgrade uncustomized legacy "all enabled" lists to the fast 2-provider default
   if (cleaned.length === 0 || isLikelyLegacyAutoDefault(cleaned)) {
     return {
       providers: [...DEFAULT_PREFERRED_PROVIDERS],
@@ -390,7 +390,9 @@ export const usePreferencesStore = create<PreferencesState>((set) => ({
           : state.theme;
       const rawCloudProviders =
         Array.isArray(row.preferred_providers) && row.preferred_providers.length > 0
-          ? row.preferred_providers.filter((id) => typeof id === 'string' && id !== 'itunes')
+          ? row.preferred_providers.filter(
+              (id) => typeof id === 'string' && id !== 'itunes' && id !== 'soundcloud',
+            )
           : state.preferredProviders;
 
       // Respect user's cloud choices directly; only migrate uncustomized legacy auto-all sets

@@ -66,8 +66,6 @@ export function formatProviderLabel(providerId: ProviderId): string {
       return 'JioSaavn';
     case 'spotify':
       return 'Spotify';
-    case 'soundcloud':
-      return 'SoundCloud';
     case 'youtube':
       return 'YouTube Music';
   }

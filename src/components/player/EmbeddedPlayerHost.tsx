@@ -123,7 +123,7 @@ function findActiveStageElement(isExpanded: boolean): {
 
 /**
  * Policy-compliant persistent host for official provider embedded players
- * (YouTube IFrame API, SoundCloud Widget, and Internet Archive official embed).
+ * (YouTube IFrame API and Internet Archive official embed).
  * Aligns seamlessly into ExpandedPlayer center stage, mobile MiniPlayer stage,
  * or docked desktop stage above the bottom music player without hiding the iframe
  * or reloading it during view transitions.
@@ -133,7 +133,6 @@ export function EmbeddedPlayerHost() {
   const isExpanded = useNavigationStore((s) => s.isExpandedPlayerOpen);
 
   const ytContainerRef = useRef<HTMLDivElement | null>(null);
-  const scIframeRef = useRef<HTMLIFrameElement | null>(null);
   const [stageGeometry, setStageGeometry] = useState<StageGeometry | null>(null);
 
   const activeProviderId = activeEmbed?.providerId ?? null;
@@ -329,17 +328,6 @@ export function EmbeddedPlayerHost() {
     };
   }, [activeProviderId, activeVideoId]);
 
-  useEffect(() => {
-    if (activeProviderId !== 'soundcloud' || !activeEmbedUrl || !scIframeRef.current) {
-      return;
-    }
-    const { soundcloudAdapter } = getPlaybackController();
-    soundcloudAdapter.attachIframe(scIframeRef.current);
-    return () => {
-      soundcloudAdapter.detachIframe();
-    };
-  }, [activeProviderId, activeEmbedUrl]);
-
   if (!activeEmbed || !activeEmbedUrl) return null;
 
   const zIndexClass =
@@ -372,14 +360,6 @@ export function EmbeddedPlayerHost() {
     >
       {activeEmbed.providerId === 'youtube' ? (
         <div ref={ytContainerRef} className="h-full w-full" />
-      ) : activeEmbed.providerId === 'soundcloud' ? (
-        <iframe
-          ref={scIframeRef}
-          title={activeTrackTitle}
-          src={activeEmbed.embedUrl}
-          allow="autoplay"
-          className="h-full w-full border-0"
-        />
       ) : activeEmbed.providerId === 'spotify' ? (
         <iframe
           title={activeTrackTitle}

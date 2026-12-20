@@ -22,6 +22,5 @@ export { RadioBrowserProvider } from './providers/radiobrowser/RadioBrowserProvi
 export { JamendoProvider } from './providers/jamendo/JamendoProvider';
 export { SpotifyProvider } from './providers/spotify/SpotifyProvider';
 export { YouTubeProvider } from './providers/youtube/YouTubeProvider';
-export { SoundCloudProvider } from './providers/soundcloud/SoundCloudProvider';
 export { MockProvider } from './providers/mock/MockProvider';
 export * from './charts/LatestSongsReferenceService';

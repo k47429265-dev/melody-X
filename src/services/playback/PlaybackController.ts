@@ -5,7 +5,6 @@ import { JamendoPlaybackAdapter } from '../playback-adapters/jamendo/JamendoPlay
 import { JioSaavnPlaybackAdapter } from '../playback-adapters/jiosaavn/JioSaavnPlaybackAdapter';
 import { DemoSimulationAdapter } from '../playback-adapters/mock/DemoSimulationAdapter';
 import { OpenversePlaybackAdapter } from '../playback-adapters/openverse/OpenversePlaybackAdapter';
-import { SoundCloudPlaybackAdapter } from '../playback-adapters/soundcloud/SoundCloudPlaybackAdapter';
 import { SpotifyPlaybackAdapter } from '../playback-adapters/spotify/SpotifyPlaybackAdapter';
 import { WikimediaPlaybackAdapter } from '../playback-adapters/wikimedia/WikimediaPlaybackAdapter';
 import { YouTubePlaybackAdapter } from '../playback-adapters/youtube/YouTubePlaybackAdapter';
@@ -18,7 +17,6 @@ export interface PlaybackControllerInstance {
   readonly registry: PlaybackRegistry;
   readonly youtubeAdapter: YouTubePlaybackAdapter;
   readonly spotifyAdapter: SpotifyPlaybackAdapter;
-  readonly soundcloudAdapter: SoundCloudPlaybackAdapter;
   readonly archiveAdapter: ArchivePlaybackAdapter;
   readonly jamendoAdapter: JamendoPlaybackAdapter;
   readonly audiusAdapter: AudiusPlaybackAdapter;
@@ -50,7 +48,6 @@ export function createPlaybackController(options?: {
   const jamendoAdapter = new JamendoPlaybackAdapter();
   const spotifyAdapter = new SpotifyPlaybackAdapter();
   const youtubeAdapter = new YouTubePlaybackAdapter();
-  const soundcloudAdapter = new SoundCloudPlaybackAdapter();
   const directAudioAdapter = new DirectAudioAdapter();
   const demoAdapter = new DemoSimulationAdapter();
 
@@ -63,7 +60,6 @@ export function createPlaybackController(options?: {
   registry.register(jamendoAdapter);
   registry.register(spotifyAdapter);
   registry.register(youtubeAdapter);
-  registry.register(soundcloudAdapter);
   registry.register(directAudioAdapter);
   registry.register(demoAdapter);
 
@@ -86,7 +82,6 @@ export function createPlaybackController(options?: {
     registry,
     youtubeAdapter,
     spotifyAdapter,
-    soundcloudAdapter,
     archiveAdapter,
     jamendoAdapter,
     audiusAdapter,

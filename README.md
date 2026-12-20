@@ -5,7 +5,7 @@ Melody X is a cross-platform music streaming and discovery application uniting m
 ## Release Status (`v1.0.0`)
 
 - **Web & Express API (`server.ts`)**: Production-ready (`vite build`, rate limiting, CORS origin validation, security headers, health checks).
-- **Discovery & Search**: Unified relevance-ranked search across free zero-key sources (Audius, Internet Archive, Wikimedia Commons, ccMixter, Openverse Audio, Radio Browser) plus optional keyed sources (Jamendo, YouTube, SoundCloud), with canonical track deduplication and latest charts.
+- **Discovery & Search**: Unified relevance-ranked search across free zero-key sources (Audius, Internet Archive, Wikimedia Commons, ccMixter, Openverse Audio, Radio Browser) plus optional keyed sources (Jamendo, YouTube), with canonical track deduplication and latest charts.
 - **Playback & Personalization**: Direct audio & embed playback, queue management, synchronized LRCLIB lyrics, 5-band Web Audio equalizer, listening stats, smart playlists, theme selector, and guest/cloud library persistence.
 - **Cloud Sync & Android**: Supabase Auth + RLS PostgreSQL synchronization and Expo EAS Android configuration (`app.config.ts`, `eas.json`).
 
@@ -27,7 +27,7 @@ Copy `.env.example` to `.env` to configure optional provider API keys (Internet 
 cp .env.example .env
 ```
 
-Never commit secrets or real provider API keys. Server-side provider variables (`JAMENDO_CLIENT_ID`, `YOUTUBE_DATA_API_KEY`, `SOUNDCLOUD_CLIENT_ID`, `SOUNDCLOUD_CLIENT_SECRET`) are read exclusively by `server.ts`.
+Never commit secrets or real provider API keys. Server-side provider variables (`JAMENDO_CLIENT_ID`, `YOUTUBE_DATA_API_KEY`) are read exclusively by `server.ts`.
 
 ## Running the Web Version
 
@@ -57,4 +57,4 @@ npm run build
 
 ## Music Provider Compliance
 
-When provider adapters are implemented in Phase 6, Unified Music will exclusively use official APIs, authorized embeds, and permitted streaming URLs (Jamendo, Internet Archive, SoundCloud, and YouTube official embeds). No DRM bypass, unauthorized scraping, or fake streaming is permitted.
+When provider adapters are implemented in Phase 6, Unified Music will exclusively use official APIs, authorized embeds, and permitted streaming URLs (Jamendo, Internet Archive, and YouTube official embeds). No DRM bypass, unauthorized scraping, or fake streaming is permitted.
