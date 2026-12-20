@@ -7,18 +7,43 @@ import type { UserPreferencesRow } from '../../services/supabase/types';
 export type LayoutDensity = 'comfortable' | 'compact';
 
 const STORAGE_KEY = 'unified_music_guest_prefs_v2';
-const FREE_SOURCES_MIGRATED_KEY = 'unified_music_free_sources_migrated_v3';
+const PROVIDER_DEFAULTS_V4_KEY = 'melodyx_provider_defaults_v4';
 
-const FREE_ZERO_KEY_PROVIDERS: readonly string[] = [
-  'jiosaavn',
+export const DEFAULT_PROVIDER_TIMEOUT_MS = 5000;
+export const MIN_PROVIDER_TIMEOUT_MS = 1500;
+export const MAX_PROVIDER_TIMEOUT_MS = 15_000;
+
+/**
+ * Primary fast default providers enabled out of the box.
+ */
+export const ACTIVE_DEFAULT_PROVIDER_IDS: readonly string[] = [
   'audius',
+  'jiosaavn',
+  'soundcloud',
+];
+
+/**
+ * Optional providers kept connected in the registry but disabled by default
+ * to keep search fast until a user opts in.
+ */
+export const OPTIONAL_PROVIDER_IDS: readonly string[] = [
+  'internet-archive',
   'openverse',
   'wikimedia',
   'ccmixter',
   'radiobrowser',
+  'jamendo',
+  'youtube',
+  'spotify',
 ];
 
 export const DEFAULT_PREFERRED_PROVIDERS: readonly string[] = [
+  ...ACTIVE_DEFAULT_PROVIDER_IDS,
+];
+
+// Previous automatic "everything enabled" defaults used before the v4 optimization.
+// Used solely to migrate uncustomized existing users without touching manual selections.
+const LEGACY_AUTO_ALL_PROVIDER_IDS = new Set<string>([
   'jiosaavn',
   'spotify',
   'internet-archive',
@@ -30,28 +55,71 @@ export const DEFAULT_PREFERRED_PROVIDERS: readonly string[] = [
   'jamendo',
   'youtube',
   'soundcloud',
-];
+]);
 
-function mergeFreeDiscoveryProviders(existing: readonly string[]): {
+function clampProviderTimeoutMs(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_PROVIDER_TIMEOUT_MS;
+  }
+  return Math.min(Math.max(Math.round(value), MIN_PROVIDER_TIMEOUT_MS), MAX_PROVIDER_TIMEOUT_MS);
+}
+
+function isLikelyLegacyAutoDefault(providers: readonly string[]): boolean {
+  if (providers.length < 6) return false;
+  return providers.every((id) => LEGACY_AUTO_ALL_PROVIDER_IDS.has(id)) &&
+    ['audius', 'openverse', 'wikimedia', 'ccmixter', 'radiobrowser'].every((id) =>
+      providers.includes(id),
+    );
+}
+
+function migrateProvidersToV4(
+  existing: readonly string[],
+  hasCustomProviders?: boolean,
+): {
   providers: string[];
+  hasCustomProviders: boolean;
   changed: boolean;
 } {
   const storage = getStorageAdapter();
-  const alreadyMigrated = storage.getItem(FREE_SOURCES_MIGRATED_KEY) === '1';
+  const alreadyMigrated = storage.getItem(PROVIDER_DEFAULTS_V4_KEY) === '1';
+  const cleaned = existing.filter(
+    (item): item is string => typeof item === 'string' && item !== 'itunes',
+  );
+
   if (alreadyMigrated) {
-    return { providers: [...existing], changed: false };
+    return {
+      providers: cleaned.length > 0 ? cleaned : [...DEFAULT_PREFERRED_PROVIDERS],
+      hasCustomProviders: Boolean(hasCustomProviders),
+      changed: cleaned.length !== existing.length,
+    };
   }
 
-  const next = [...existing];
-  let changed = false;
-  for (const id of FREE_ZERO_KEY_PROVIDERS) {
-    if (!next.includes(id)) {
-      next.push(id);
-      changed = true;
-    }
+  storage.setItem(PROVIDER_DEFAULTS_V4_KEY, '1');
+
+  // Preserve explicitly customized selections untouched
+  if (hasCustomProviders === true && cleaned.length > 0) {
+    return {
+      providers: cleaned,
+      hasCustomProviders: true,
+      changed: cleaned.length !== existing.length,
+    };
   }
-  storage.setItem(FREE_SOURCES_MIGRATED_KEY, '1');
-  return { providers: next, changed };
+
+  // Upgrade uncustomized legacy "all enabled" lists to the fast 3-provider default
+  if (cleaned.length === 0 || isLikelyLegacyAutoDefault(cleaned)) {
+    return {
+      providers: [...DEFAULT_PREFERRED_PROVIDERS],
+      hasCustomProviders: false,
+      changed: true,
+    };
+  }
+
+  // Existing user appears to have narrowed/customized their list manually — keep it!
+  return {
+    providers: cleaned,
+    hasCustomProviders: true,
+    changed: true,
+  };
 }
 
 interface PersistedPreferences {
@@ -64,7 +132,9 @@ interface PersistedPreferences {
   autoplaySimilar: boolean;
   normalizeVolume: boolean;
   defaultVolume: number;
+  providerTimeoutMs: number;
   preferredProviders: string[];
+  hasCustomProviders: boolean;
 }
 
 const DEFAULT_PREFS: PersistedPreferences = {
@@ -77,7 +147,9 @@ const DEFAULT_PREFS: PersistedPreferences = {
   autoplaySimilar: true,
   normalizeVolume: true,
   defaultVolume: 0.78,
+  providerTimeoutMs: DEFAULT_PROVIDER_TIMEOUT_MS,
   preferredProviders: [...DEFAULT_PREFERRED_PROVIDERS],
+  hasCustomProviders: false,
 };
 
 /**
@@ -114,13 +186,9 @@ function readInitialPreferences(): PersistedPreferences {
 
     const rawProviders =
       Array.isArray(parsed.preferredProviders) && parsed.preferredProviders.length > 0
-        ? parsed.preferredProviders.filter(
-            (item): item is string => typeof item === 'string' && item !== 'itunes',
-          )
+        ? parsed.preferredProviders
         : [...DEFAULT_PREFERRED_PROVIDERS];
-    const mergedProviders = mergeFreeDiscoveryProviders(
-      rawProviders.length > 0 ? rawProviders : [...DEFAULT_PREFERRED_PROVIDERS],
-    );
+    const migrated = migrateProvidersToV4(rawProviders, parsed.hasCustomProviders);
 
     const hydrated: PersistedPreferences = {
       theme: validTheme,
@@ -149,9 +217,11 @@ function readInitialPreferences(): PersistedPreferences {
         parsed.defaultVolume <= 1
           ? parsed.defaultVolume
           : DEFAULT_PREFS.defaultVolume,
-      preferredProviders: mergedProviders.providers,
+      providerTimeoutMs: clampProviderTimeoutMs(parsed.providerTimeoutMs),
+      preferredProviders: migrated.providers,
+      hasCustomProviders: migrated.hasCustomProviders,
     };
-    if (mergedProviders.changed) {
+    if (migrated.changed) {
       savePreferences(hydrated);
     }
     return hydrated;
@@ -176,6 +246,7 @@ export interface PreferencesState extends PersistedPreferences {
   setAutoplaySimilar: (enabled: boolean) => void;
   setNormalizeVolume: (enabled: boolean) => void;
   setDefaultVolume: (volume: number) => void;
+  setProviderTimeoutMs: (timeoutMs: number) => void;
   togglePreferredProvider: (providerId: string) => void;
   hydrateCloudPreferences: (row: UserPreferencesRow | null) => void;
   resetPreferences: () => void;
@@ -194,7 +265,9 @@ function extractPersisted(state: PreferencesState): PersistedPreferences {
     autoplaySimilar: state.autoplaySimilar,
     normalizeVolume: state.normalizeVolume,
     defaultVolume: state.defaultVolume,
+    providerTimeoutMs: state.providerTimeoutMs,
     preferredProviders: state.preferredProviders,
+    hasCustomProviders: state.hasCustomProviders,
   };
 }
 
@@ -283,6 +356,14 @@ export const usePreferencesStore = create<PreferencesState>((set) => ({
       return { defaultVolume: clamped };
     }),
 
+  setProviderTimeoutMs: (timeoutMs) =>
+    set((state) => {
+      const clamped = clampProviderTimeoutMs(timeoutMs);
+      const next = { ...state, providerTimeoutMs: clamped };
+      savePreferences(extractPersisted(next));
+      return { providerTimeoutMs: clamped };
+    }),
+
   togglePreferredProvider: (providerId) =>
     set((state) => {
       const exists = state.preferredProviders.includes(providerId);
@@ -293,11 +374,11 @@ export const usePreferencesStore = create<PreferencesState>((set) => ({
       const preferredProviders = exists
         ? state.preferredProviders.filter((id) => id !== providerId)
         : [...state.preferredProviders, providerId];
-      const next = { ...state, preferredProviders };
+      const next = { ...state, preferredProviders, hasCustomProviders: true };
       const persisted = extractPersisted(next);
       savePreferences(persisted);
       pushCloudPrefs(persisted);
-      return { preferredProviders };
+      return { preferredProviders, hasCustomProviders: true };
     }),
 
   hydrateCloudPreferences: (row) => {
@@ -309,14 +390,17 @@ export const usePreferencesStore = create<PreferencesState>((set) => ({
           : state.theme;
       const rawCloudProviders =
         Array.isArray(row.preferred_providers) && row.preferred_providers.length > 0
-          ? row.preferred_providers.filter((id) => id !== 'itunes')
+          ? row.preferred_providers.filter((id) => typeof id === 'string' && id !== 'itunes')
           : state.preferredProviders;
-      const hasAnyZeroKeyDiscovery = rawCloudProviders.some(
-        (id) => id === 'audius' || id === 'ccmixter' || id === 'internet-archive',
-      );
-      const preferredProviders = hasAnyZeroKeyDiscovery
-        ? rawCloudProviders
-        : Array.from(new Set([...rawCloudProviders, ...FREE_ZERO_KEY_PROVIDERS]));
+
+      // Respect user's cloud choices directly; only migrate uncustomized legacy auto-all sets
+      // if the user hasn't explicitly customized providers locally.
+      const preferredProviders =
+        !state.hasCustomProviders && isLikelyLegacyAutoDefault(rawCloudProviders)
+          ? [...DEFAULT_PREFERRED_PROVIDERS]
+          : rawCloudProviders.length > 0
+            ? rawCloudProviders
+            : [...DEFAULT_PREFERRED_PROVIDERS];
       const defaultVolume =
         typeof row.default_volume === 'number' &&
         row.default_volume >= 0 &&

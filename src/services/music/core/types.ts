@@ -275,6 +275,7 @@ export interface UnifiedSearchRequest {
   readonly sort?: UnifiedSearchSort;
   readonly bypassCache?: boolean;
   readonly timeoutMs?: number;
+  readonly fastSettle?: boolean;
   readonly signal?: AbortSignal;
   readonly includeMockFallback?: boolean;
 }

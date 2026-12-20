@@ -173,6 +173,7 @@ export function ExploreScreen({ focusSearch = false }: ExploreScreenProps) {
   const removeRecentSearch = useLibraryStore((s) => s.removeRecentSearch);
   const clearRecentSearches = useLibraryStore((s) => s.clearRecentSearches);
   const preferredProviders = usePreferencesStore((s) => s.preferredProviders);
+  const providerTimeoutMs = usePreferencesStore((s) => s.providerTimeoutMs);
 
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
@@ -332,6 +333,8 @@ export function ExploreScreen({ focusSearch = false }: ExploreScreenProps) {
           page: targetPage,
           includeMockFallback: false,
           bypassCache,
+          timeoutMs: providerTimeoutMs,
+          fastSettle: true,
           signal: controller.signal,
         });
 
@@ -372,7 +375,7 @@ export function ExploreScreen({ focusSearch = false }: ExploreScreenProps) {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [effectiveQuery, searchScope, preferredProviders],
+    [effectiveQuery, searchScope, preferredProviders, providerTimeoutMs],
   );
 
   useEffect(() => {
@@ -395,7 +398,14 @@ export function ExploreScreen({ focusSearch = false }: ExploreScreenProps) {
     }, 200);
 
     return () => clearTimeout(timer);
-  }, [effectiveQuery, searchScope, preferredProviders, retryToken, executeDiscoverySearch]);
+  }, [
+    effectiveQuery,
+    searchScope,
+    preferredProviders,
+    providerTimeoutMs,
+    retryToken,
+    executeDiscoverySearch,
+  ]);
 
   useEffect(() => {
     return () => activeAbortRef.current?.abort();

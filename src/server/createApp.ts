@@ -1262,6 +1262,14 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         const page = parseBoundedInt(req.query.page, 1, MIN_PAGE, MAX_PAGE);
         const includeMockFallback = req.query.includeMockFallback === 'true';
         const bypassCache = req.query.bypassCache === 'true';
+        const fastSettle = req.query.fastSettle === 'true';
+        const rawTimeoutMs =
+          typeof req.query.timeoutMs === 'string'
+            ? Number.parseInt(req.query.timeoutMs, 10)
+            : Number.NaN;
+        const timeoutMs = Number.isFinite(rawTimeoutMs)
+          ? Math.min(Math.max(rawTimeoutMs, 1500), 15_000)
+          : undefined;
 
         const result = await engine.search({
           query: rawQuery,
@@ -1272,6 +1280,8 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           page,
           includeMockFallback,
           bypassCache,
+          timeoutMs,
+          fastSettle,
           signal: abortController.signal,
         });
 
@@ -1452,6 +1462,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       }
 
       try {
+        const resolveStartedAt = Date.now();
         const timeoutMs = process.env.VERCEL ? 4500 : 6000;
         const signal = AbortSignal.timeout(timeoutMs);
         let track: UnifiedTrack | null = null;
@@ -1501,6 +1512,10 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
               signal,
             });
           }
+        }
+
+        if (track) {
+          engine.recordProviderSuccess(track.providerId, Date.now() - resolveStartedAt);
         }
 
         if (fullSourceCache.size >= MAX_FULL_SOURCE_CACHE_SIZE) {

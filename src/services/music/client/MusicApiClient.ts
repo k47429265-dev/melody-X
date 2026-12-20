@@ -23,6 +23,8 @@ export interface SearchApiParams {
   page?: number;
   includeMockFallback?: boolean;
   bypassCache?: boolean;
+  timeoutMs?: number;
+  fastSettle?: boolean;
   signal?: AbortSignal;
 }
 
@@ -357,6 +359,12 @@ export const musicApiClient = {
     }
     if (params.bypassCache) {
       url.searchParams.set('bypassCache', 'true');
+    }
+    if (typeof params.timeoutMs === 'number' && Number.isFinite(params.timeoutMs)) {
+      url.searchParams.set('timeoutMs', String(Math.round(params.timeoutMs)));
+    }
+    if (params.fastSettle) {
+      url.searchParams.set('fastSettle', 'true');
     }
 
     const cacheKey = buildClientSearchCacheKey({

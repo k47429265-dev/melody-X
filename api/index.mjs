@@ -3058,6 +3058,16 @@ var MusicEngine = class {
   clearSearchCache() {
     this.searchCache?.clear();
   }
+  /**
+   * Records a measured live latency from stream resolution or detail lookups
+   * so ProviderHealthMonitor reflects real end-to-end performance.
+   */
+  recordProviderSuccess(providerId, latencyMs) {
+    this.healthMonitor.recordSuccess(providerId, latencyMs);
+  }
+  recordProviderFailure(providerId, options) {
+    this.healthMonitor.recordFailure(providerId, options);
+  }
   async search(request) {
     const startedAt = Date.now();
     const query = request.query.trim();
@@ -3065,7 +3075,10 @@ var MusicEngine = class {
     const limit = Math.min(Math.max(1, Math.floor(request.limit ?? DEFAULT_LIMIT)), MAX_LIMIT);
     const page = Math.max(1, Math.floor(request.page ?? 1));
     const sort = request.sort ?? "relevance";
-    const timeoutMs = Math.max(500, request.timeoutMs ?? this.defaultTimeoutMs);
+    const timeoutMs = Math.min(
+      15e3,
+      Math.max(500, request.timeoutMs ?? this.defaultTimeoutMs)
+    );
     if (!query) {
       return {
         query: "",
@@ -3117,7 +3130,18 @@ var MusicEngine = class {
     }
     const nonYouTubeProviders = explicitProviders ? targetProviders : targetProviders.filter((p) => p.id !== "youtube" && p.id !== "mock");
     const deferredYouTubeProviders = explicitProviders ? [] : targetProviders.filter((p) => p.id === "youtube");
-    const executions = await Promise.all(
+    let settledEarly = false;
+    const executions = request.fastSettle && nonYouTubeProviders.length > 1 ? await this.executeProvidersWithFastSettle(nonYouTubeProviders, {
+      query,
+      types,
+      limit,
+      page,
+      timeoutMs,
+      parentSignal: request.signal,
+      onEarlySettle: () => {
+        settledEarly = true;
+      }
+    }) : await Promise.all(
       nonYouTubeProviders.map(
         (provider) => this.executeProviderSearch(provider, {
           query,
@@ -3249,10 +3273,81 @@ var MusicEngine = class {
       usedMockFallback,
       providerStatuses
     };
-    if (this.searchCache && hadSuccess && !request.signal?.aborted) {
+    if (this.searchCache && hadSuccess && !settledEarly && !request.signal?.aborted) {
       this.searchCache.set(cacheKey, response);
     }
     return response;
+  }
+  /**
+   * Queries all enabled providers in parallel and settles early after a short
+   * grace window once at least one playable result arrives, so a slow provider
+   * never blocks playback or search responsiveness.
+   */
+  executeProvidersWithFastSettle(providers, params) {
+    const graceWindowMs = Math.min(params.timeoutMs, 1200);
+    return new Promise((resolve) => {
+      const results = new Array(providers.length).fill(null);
+      let completedCount = 0;
+      let resolved = false;
+      let graceTimer = null;
+      const startedAt = Date.now();
+      const finish = (early) => {
+        if (resolved) return;
+        resolved = true;
+        if (graceTimer) {
+          clearTimeout(graceTimer);
+          graceTimer = null;
+        }
+        if (early) {
+          params.onEarlySettle?.();
+        }
+        const elapsed = Date.now() - startedAt;
+        const output = results.map((entry, idx) => {
+          if (entry) return entry;
+          const info = providers[idx].getProviderInfo();
+          return {
+            tracks: [],
+            albums: [],
+            artists: [],
+            status: {
+              providerId: info.id,
+              displayName: info.displayName,
+              status: "timeout",
+              durationMs: elapsed,
+              resultCount: 0,
+              hasMore: false,
+              isMock: info.isMock,
+              errorCode: "TIMEOUT",
+              errorMessage: `${info.displayName} responded too slowly; returned available results first.`
+            }
+          };
+        });
+        resolve(output);
+      };
+      const hasPlayableTrack = (exec) => exec.tracks.some(
+        (t) => t.availability === "available" && (t.playbackType === "direct-audio" || t.playbackType === "official-embed")
+      );
+      providers.forEach((provider, idx) => {
+        void this.executeProviderSearch(provider, {
+          query: params.query,
+          types: params.types,
+          limit: params.limit,
+          page: params.page,
+          timeoutMs: params.timeoutMs,
+          parentSignal: params.parentSignal
+        }).then((exec) => {
+          results[idx] = exec;
+          completedCount += 1;
+          if (completedCount === providers.length) {
+            finish(false);
+            return;
+          }
+          if (!resolved && !graceTimer && hasPlayableTrack(exec)) {
+            graceTimer = setTimeout(() => finish(true), graceWindowMs);
+          }
+        });
+      });
+    });
   }
   async getTrack(providerId, providerTrackId, signal) {
     const provider = this.registry.get(providerId);
@@ -10578,6 +10673,9 @@ function createApiApp(options = {}) {
         const page = parseBoundedInt(req.query.page, 1, MIN_PAGE, MAX_PAGE);
         const includeMockFallback = req.query.includeMockFallback === "true";
         const bypassCache = req.query.bypassCache === "true";
+        const fastSettle = req.query.fastSettle === "true";
+        const rawTimeoutMs = typeof req.query.timeoutMs === "string" ? Number.parseInt(req.query.timeoutMs, 10) : Number.NaN;
+        const timeoutMs = Number.isFinite(rawTimeoutMs) ? Math.min(Math.max(rawTimeoutMs, 1500), 15e3) : void 0;
         const result = await engine.search({
           query: rawQuery,
           types,
@@ -10587,6 +10685,8 @@ function createApiApp(options = {}) {
           page,
           includeMockFallback,
           bypassCache,
+          timeoutMs,
+          fastSettle,
           signal: abortController.signal
         });
         if (!result.fromCache) {
@@ -10728,6 +10828,7 @@ function createApiApp(options = {}) {
         return;
       }
       try {
+        const resolveStartedAt = Date.now();
         const timeoutMs = process.env.VERCEL ? 4500 : 6e3;
         const signal = AbortSignal.timeout(timeoutMs);
         let track = null;
@@ -10774,6 +10875,9 @@ function createApiApp(options = {}) {
               signal
             });
           }
+        }
+        if (track) {
+          engine.recordProviderSuccess(track.providerId, Date.now() - resolveStartedAt);
         }
         if (fullSourceCache.size >= MAX_FULL_SOURCE_CACHE_SIZE) {
           const oldest = fullSourceCache.keys().next().value;

@@ -168,6 +168,7 @@ export function SearchScreen() {
   const clearRecentSearches = useLibraryStore((s) => s.clearRecentSearches);
 
   const preferredProviders = usePreferencesStore((s) => s.preferredProviders);
+  const providerTimeoutMs = usePreferencesStore((s) => s.providerTimeoutMs);
 
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
@@ -330,6 +331,8 @@ export function SearchScreen() {
           page: targetPage,
           includeMockFallback: false,
           bypassCache,
+          timeoutMs: providerTimeoutMs,
+          fastSettle: true,
           signal: controller.signal,
         });
 
@@ -371,7 +374,7 @@ export function SearchScreen() {
     },
     // Intentionally exclude tracks/albums/artists lengths so refresh toggling stays stable
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [effectiveQuery, searchScope, preferredProviders],
+    [effectiveQuery, searchScope, preferredProviders, providerTimeoutMs],
   );
 
   useEffect(() => {
@@ -400,6 +403,7 @@ export function SearchScreen() {
     effectiveQuery,
     searchScope,
     preferredProviders,
+    providerTimeoutMs,
     retryToken,
     executeDiscoverySearch,
   ]);

@@ -10,6 +10,7 @@ import { ProviderHealthMonitor } from './ProviderHealthMonitor.ts';
 import { SearchCache } from './SearchCache.ts';
 import type {
   MusicEntityType,
+  MusicErrorCode,
   MusicProviderId,
   MusicProviderInfo,
   ProviderHealthSnapshot,
@@ -735,6 +736,26 @@ export class MusicEngine {
     this.searchCache?.clear();
   }
 
+  /**
+   * Records a measured live latency from stream resolution or detail lookups
+   * so ProviderHealthMonitor reflects real end-to-end performance.
+   */
+  recordProviderSuccess(providerId: MusicProviderId, latencyMs: number): void {
+    this.healthMonitor.recordSuccess(providerId, latencyMs);
+  }
+
+  recordProviderFailure(
+    providerId: MusicProviderId,
+    options: {
+      latencyMs: number;
+      errorCode: MusicErrorCode;
+      errorMessage: string;
+      retryAfterSec?: number;
+    },
+  ): void {
+    this.healthMonitor.recordFailure(providerId, options);
+  }
+
   async search(request: UnifiedSearchRequest): Promise<UnifiedSearchResponse> {
     const startedAt = Date.now();
     const query = request.query.trim();
@@ -743,7 +764,10 @@ export class MusicEngine {
     const limit = Math.min(Math.max(1, Math.floor(request.limit ?? DEFAULT_LIMIT)), MAX_LIMIT);
     const page = Math.max(1, Math.floor(request.page ?? 1));
     const sort: UnifiedSearchSort = request.sort ?? 'relevance';
-    const timeoutMs = Math.max(500, request.timeoutMs ?? this.defaultTimeoutMs);
+    const timeoutMs = Math.min(
+      15_000,
+      Math.max(500, request.timeoutMs ?? this.defaultTimeoutMs),
+    );
 
     if (!query) {
       return {
@@ -809,18 +833,32 @@ export class MusicEngine {
       ? []
       : targetProviders.filter((p) => p.id === 'youtube');
 
-    const executions = await Promise.all(
-      nonYouTubeProviders.map((provider) =>
-        this.executeProviderSearch(provider, {
-          query,
-          types,
-          limit,
-          page,
-          timeoutMs,
-          parentSignal: request.signal,
-        }),
-      ),
-    );
+    let settledEarly = false;
+    const executions =
+      request.fastSettle && nonYouTubeProviders.length > 1
+        ? await this.executeProvidersWithFastSettle(nonYouTubeProviders, {
+            query,
+            types,
+            limit,
+            page,
+            timeoutMs,
+            parentSignal: request.signal,
+            onEarlySettle: () => {
+              settledEarly = true;
+            },
+          })
+        : await Promise.all(
+            nonYouTubeProviders.map((provider) =>
+              this.executeProviderSearch(provider, {
+                query,
+                types,
+                limit,
+                page,
+                timeoutMs,
+                parentSignal: request.signal,
+              }),
+            ),
+          );
 
     const allTracks: UnifiedTrack[] = [];
     const allAlbums: UnifiedAlbum[] = [];
@@ -971,12 +1009,103 @@ export class MusicEngine {
       providerStatuses,
     };
 
-    // Only cache responses where at least one provider succeeded cleanly (avoid caching total outages)
-    if (this.searchCache && hadSuccess && !request.signal?.aborted) {
+    // Only cache complete responses where at least one provider succeeded cleanly
+    if (this.searchCache && hadSuccess && !settledEarly && !request.signal?.aborted) {
       this.searchCache.set(cacheKey, response);
     }
 
     return response;
+  }
+
+  /**
+   * Queries all enabled providers in parallel and settles early after a short
+   * grace window once at least one playable result arrives, so a slow provider
+   * never blocks playback or search responsiveness.
+   */
+  private executeProvidersWithFastSettle(
+    providers: readonly MusicProvider[],
+    params: {
+      query: string;
+      types: readonly MusicEntityType[];
+      limit: number;
+      page: number;
+      timeoutMs: number;
+      parentSignal?: AbortSignal;
+      onEarlySettle?: () => void;
+    },
+  ): Promise<SingleProviderExecution[]> {
+    const graceWindowMs = Math.min(params.timeoutMs, 1200);
+    return new Promise((resolve) => {
+      const results = new Array<SingleProviderExecution | null>(providers.length).fill(null);
+      let completedCount = 0;
+      let resolved = false;
+      let graceTimer: ReturnType<typeof setTimeout> | null = null;
+      const startedAt = Date.now();
+
+      const finish = (early: boolean) => {
+        if (resolved) return;
+        resolved = true;
+        if (graceTimer) {
+          clearTimeout(graceTimer);
+          graceTimer = null;
+        }
+        if (early) {
+          params.onEarlySettle?.();
+        }
+        const elapsed = Date.now() - startedAt;
+        const output: SingleProviderExecution[] = results.map((entry, idx) => {
+          if (entry) return entry;
+          const info = providers[idx].getProviderInfo();
+          return {
+            tracks: [],
+            albums: [],
+            artists: [],
+            status: {
+              providerId: info.id,
+              displayName: info.displayName,
+              status: 'timeout',
+              durationMs: elapsed,
+              resultCount: 0,
+              hasMore: false,
+              isMock: info.isMock,
+              errorCode: 'TIMEOUT',
+              errorMessage: `${info.displayName} responded too slowly; returned available results first.`,
+            },
+          };
+        });
+        resolve(output);
+      };
+
+      const hasPlayableTrack = (exec: SingleProviderExecution): boolean =>
+        exec.tracks.some(
+          (t) =>
+            t.availability === 'available' &&
+            (t.playbackType === 'direct-audio' || t.playbackType === 'official-embed'),
+        );
+
+      providers.forEach((provider, idx) => {
+        void this.executeProviderSearch(provider, {
+          query: params.query,
+          types: params.types,
+          limit: params.limit,
+          page: params.page,
+          timeoutMs: params.timeoutMs,
+          parentSignal: params.parentSignal,
+        }).then((exec) => {
+          results[idx] = exec;
+          completedCount += 1;
+
+          if (completedCount === providers.length) {
+            finish(false);
+            return;
+          }
+
+          if (!resolved && !graceTimer && hasPlayableTrack(exec)) {
+            graceTimer = setTimeout(() => finish(true), graceWindowMs);
+          }
+        });
+      });
+    });
   }
 
   async getTrack(
