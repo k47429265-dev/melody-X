@@ -129,15 +129,20 @@ const COVER_SPAM_TERMS = [
   'cover version',
 ];
 
-function normalizeSearchText(value: string | null | undefined): string {
+export function normalizeSearchText(value: string | null | undefined): string {
   if (!value) return '';
   return value
     .toLowerCase()
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9\s]/g, ' ')
+    .normalize('NFC')
+    .replace(/[^\p{L}\p{N}\p{M}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function compactSearchText(normalized: string): string {
+  return normalized.replace(/\s+/g, '');
 }
 
 function stripTitleSuffixes(value: string | null | undefined): string {
@@ -150,47 +155,150 @@ function stripTitleSuffixes(value: string | null | undefined): string {
   );
 }
 
+/**
+ * Bounded optimal string alignment (restricted Damerau-Levenshtein) distance.
+ * Returns true if `a` and `b` are within `maxDistance` edits (including adjacent transpositions).
+ */
+function isWithinEditDistance(a: string, b: string, maxDistance: number): boolean {
+  const lenA = a.length;
+  const lenB = b.length;
+  if (Math.abs(lenA - lenB) > maxDistance) return false;
+  if (a === b) return true;
+
+  const dp: number[][] = Array.from({ length: lenA + 1 }, () =>
+    new Array<number>(lenB + 1).fill(0),
+  );
+  for (let i = 0; i <= lenA; i += 1) dp[i][0] = i;
+  for (let j = 0; j <= lenB; j += 1) dp[0][j] = j;
+
+  for (let i = 1; i <= lenA; i += 1) {
+    let rowMin = Number.MAX_SAFE_INTEGER;
+    for (let j = 1; j <= lenB; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let cell = Math.min(
+        dp[i - 1][j] + 1,
+        dp[i][j - 1] + 1,
+        dp[i - 1][j - 1] + cost,
+      );
+      if (
+        i > 1 &&
+        j > 1 &&
+        a[i - 1] === b[j - 2] &&
+        a[i - 2] === b[j - 1]
+      ) {
+        cell = Math.min(cell, dp[i - 2][j - 2] + cost);
+      }
+      dp[i][j] = cell;
+      if (cell < rowMin) rowMin = cell;
+    }
+    if (rowMin > maxDistance) return false;
+  }
+
+  return dp[lenA][lenB] <= maxDistance;
+}
+
+function getMaxFuzzyDistance(token: string): number {
+  if (token.length >= 7) return 2;
+  if (token.length >= 4) return 1;
+  return 0;
+}
+
 interface ParsedQuery {
   readonly normalized: string;
+  readonly compact: string;
   readonly tokens: readonly string[];
   readonly meaningfulTokens: readonly string[];
   readonly shouldFilterUnrelated: boolean;
 }
 
-function parseQueryForRelevance(query: string): ParsedQuery {
+export function parseQueryForRelevance(query: string): ParsedQuery {
   const normalized = normalizeSearchText(query);
+  const compact = compactSearchText(normalized);
   const tokens = normalized ? normalized.split(' ').filter(Boolean) : [];
   const filtered = tokens.filter((t) => t.length > 1 && !RELEVANCE_STOPWORDS.has(t));
   const meaningfulTokens = filtered.length > 0 ? filtered : tokens;
   return {
     normalized,
+    compact,
     tokens,
     meaningfulTokens,
     shouldFilterUnrelated: meaningfulTokens.some((t) => t.length >= 2),
   };
 }
 
-function countTokenMatches(text: string, tokens: readonly string[]): number {
-  if (!text || tokens.length === 0) return 0;
-  const words = new Set(text.split(' '));
-  let hits = 0;
+interface TokenMatchSummary {
+  readonly exactHits: number;
+  readonly prefixHits: number;
+  readonly fuzzyHits: number;
+  readonly totalHits: number;
+  readonly weightedHits: number;
+}
+
+function evaluateTokenMatches(
+  text: string,
+  tokens: readonly string[],
+): TokenMatchSummary {
+  if (!text || tokens.length === 0) {
+    return { exactHits: 0, prefixHits: 0, fuzzyHits: 0, totalHits: 0, weightedHits: 0 };
+  }
+  const wordList = text.split(' ').filter(Boolean);
+  const wordSet = new Set(wordList);
+  let exactHits = 0;
+  let prefixHits = 0;
+  let fuzzyHits = 0;
+
   for (const token of tokens) {
-    if (token.length >= 2 ? words.has(token) : text.includes(token)) {
-      hits += 1;
+    if (token.length < 2) {
+      if (text.includes(token)) {
+        exactHits += 1;
+      }
+      continue;
+    }
+
+    if (wordSet.has(token)) {
+      exactHits += 1;
+      continue;
+    }
+
+    if (token.length >= 3 && wordList.some((word) => word.startsWith(token))) {
+      prefixHits += 1;
+      continue;
+    }
+
+    const maxDist = getMaxFuzzyDistance(token);
+    if (
+      maxDist > 0 &&
+      wordList.some((word) => isWithinEditDistance(token, word, maxDist))
+    ) {
+      fuzzyHits += 1;
     }
   }
-  return hits;
+
+  return {
+    exactHits,
+    prefixHits,
+    fuzzyHits,
+    totalHits: exactHits + prefixHits + fuzzyHits,
+    weightedHits: exactHits * 1.0 + prefixHits * 0.8 + fuzzyHits * 0.62,
+  };
+}
+
+function countTokenMatches(text: string, tokens: readonly string[]): number {
+  return evaluateTokenMatches(text, tokens).weightedHits;
 }
 
 function scoreFieldMatch(
   rawPrimary: string,
   parsed: ParsedQuery,
-): { score: number; matchedAnyMeaningful: boolean } {
+): { score: number; matchedAnyMeaningful: boolean; matchedAllMeaningful: boolean } {
   const full = normalizeSearchText(rawPrimary);
   const base = stripTitleSuffixes(rawPrimary);
   if (!full || !parsed.normalized) {
-    return { score: 0, matchedAnyMeaningful: false };
+    return { score: 0, matchedAnyMeaningful: false, matchedAllMeaningful: false };
   }
+
+  const fullCompact = compactSearchText(full);
+  const baseCompact = compactSearchText(base);
 
   let score = 0;
   if (full === parsed.normalized) {
@@ -204,58 +312,107 @@ function scoreFieldMatch(
     score += 300;
   } else if (full.includes(parsed.normalized)) {
     score += 240;
-  }
-
-  const fullWordHits = countTokenMatches(full, parsed.tokens);
-  if (parsed.tokens.length > 1 && fullWordHits === parsed.tokens.length) {
-    score += 180;
-  }
-
-  const meaningfulHits = countTokenMatches(full, parsed.meaningfulTokens);
-  if (
-    parsed.meaningfulTokens.length > 0 &&
-    meaningfulHits === parsed.meaningfulTokens.length
+  } else if (
+    parsed.compact.length >= 4 &&
+    (fullCompact === parsed.compact ||
+      baseCompact === parsed.compact)
   ) {
-    score += 110;
+    score += 320;
+  } else if (
+    parsed.compact.length >= 4 &&
+    fullCompact.includes(parsed.compact)
+  ) {
+    score += 170;
   }
-  score += meaningfulHits * 22;
 
-  return { score, matchedAnyMeaningful: meaningfulHits > 0 };
+  const fullMatch = evaluateTokenMatches(full, parsed.tokens);
+  if (parsed.tokens.length > 1) {
+    if (fullMatch.exactHits === parsed.tokens.length) {
+      score += 180;
+    } else if (fullMatch.totalHits === parsed.tokens.length) {
+      score += 130;
+    }
+  }
+
+  const meaningfulMatch = evaluateTokenMatches(full, parsed.meaningfulTokens);
+  const matchedAllMeaningful =
+    parsed.meaningfulTokens.length > 0 &&
+    meaningfulMatch.totalHits === parsed.meaningfulTokens.length;
+
+  if (matchedAllMeaningful) {
+    score += meaningfulMatch.exactHits === parsed.meaningfulTokens.length ? 110 : 75;
+  }
+  score += Math.round(meaningfulMatch.weightedHits * 22);
+
+  return {
+    score,
+    matchedAnyMeaningful: meaningfulMatch.totalHits > 0 || (parsed.compact.length >= 4 && fullCompact.includes(parsed.compact)),
+    matchedAllMeaningful,
+  };
 }
 
-function computeTrackRelevanceScore(
+export function computeTrackRelevanceScore(
   track: UnifiedTrack,
   parsed: ParsedQuery,
   providerRank = 99,
 ): number {
   const titleEval = scoreFieldMatch(track.title, parsed);
+  const titleNorm = normalizeSearchText(track.title);
   const artistNorm = normalizeSearchText(track.artist);
   const albumNorm = normalizeSearchText(track.album);
   const genreNorm = normalizeSearchText(track.genre);
 
-  const artistHits = countTokenMatches(artistNorm, parsed.meaningfulTokens);
-  const albumHits = countTokenMatches(albumNorm, parsed.meaningfulTokens);
-  const genreHits = countTokenMatches(genreNorm, parsed.meaningfulTokens);
+  const artistMatch = evaluateTokenMatches(artistNorm, parsed.meaningfulTokens);
+  const albumMatch = evaluateTokenMatches(albumNorm, parsed.meaningfulTokens);
+  const genreMatch = evaluateTokenMatches(genreNorm, parsed.meaningfulTokens);
+  const artistHits = artistMatch.weightedHits;
+  const albumHits = albumMatch.weightedHits;
+  const genreHits = genreMatch.weightedHits;
 
   let score = titleEval.score;
 
+  const artistCompact = compactSearchText(artistNorm);
   if (artistNorm && artistNorm === parsed.normalized) {
     score += 260;
   } else if (artistNorm && parsed.normalized && artistNorm.includes(parsed.normalized)) {
     score += 140;
+  } else if (artistCompact && parsed.compact.length >= 4 && artistCompact.includes(parsed.compact)) {
+    score += 120;
   }
-  score += artistHits * 16;
+  score += Math.round(artistHits * 16);
 
   if (albumNorm && albumNorm === parsed.normalized && titleEval.score < 380) {
     score += 120;
   }
   if (titleEval.score < 380) {
-    score += albumHits * 10;
+    score += Math.round(albumHits * 10);
   }
-  score += genreHits * 4;
+  score += Math.round(genreHits * 4);
+
+  // Boost combined "Title Artist" queries (e.g. "Blinding Lights Weeknd")
+  if (
+    parsed.meaningfulTokens.length > 1 &&
+    !titleEval.matchedAllMeaningful &&
+    titleEval.matchedAnyMeaningful &&
+    artistMatch.totalHits > 0
+  ) {
+    const combinedEval = evaluateTokenMatches(
+      `${titleNorm} ${artistNorm}`.trim(),
+      parsed.meaningfulTokens,
+    );
+    if (combinedEval.totalHits === parsed.meaningfulTokens.length) {
+      score += combinedEval.exactHits === parsed.meaningfulTokens.length ? 190 : 135;
+    } else if (combinedEval.totalHits > 1) {
+      score += Math.round(combinedEval.weightedHits * 18);
+    }
+  }
 
   const matchedAnyMeaningful =
-    titleEval.matchedAnyMeaningful || artistHits > 0 || albumHits > 0 || genreHits > 0;
+    titleEval.matchedAnyMeaningful ||
+    artistMatch.totalHits > 0 ||
+    albumMatch.totalHits > 0 ||
+    genreMatch.totalHits > 0 ||
+    (parsed.compact.length >= 4 && artistCompact.includes(parsed.compact));
 
   if (!matchedAnyMeaningful) {
     return -300;
@@ -337,16 +494,41 @@ function computeAlbumRelevanceScore(
   providerRank = 99,
 ): number {
   const titleEval = scoreFieldMatch(album.title, parsed);
+  const titleNorm = normalizeSearchText(album.title);
   const artistNorm = normalizeSearchText(album.artist);
-  const artistHits = countTokenMatches(artistNorm, parsed.meaningfulTokens);
+  const artistMatch = evaluateTokenMatches(artistNorm, parsed.meaningfulTokens);
+  const artistCompact = compactSearchText(artistNorm);
 
   let score = titleEval.score;
-  if (artistNorm === parsed.normalized) {
+  if (artistNorm && artistNorm === parsed.normalized) {
     score += 220;
+  } else if (artistNorm && parsed.normalized && artistNorm.includes(parsed.normalized)) {
+    score += 120;
+  } else if (artistCompact && parsed.compact.length >= 4 && artistCompact.includes(parsed.compact)) {
+    score += 100;
   }
-  score += artistHits * 16;
+  score += Math.round(artistMatch.weightedHits * 16);
 
-  if (!titleEval.matchedAnyMeaningful && artistHits === 0) {
+  if (
+    parsed.meaningfulTokens.length > 1 &&
+    !titleEval.matchedAllMeaningful &&
+    titleEval.matchedAnyMeaningful &&
+    artistMatch.totalHits > 0
+  ) {
+    const combinedEval = evaluateTokenMatches(
+      `${titleNorm} ${artistNorm}`.trim(),
+      parsed.meaningfulTokens,
+    );
+    if (combinedEval.totalHits === parsed.meaningfulTokens.length) {
+      score += combinedEval.exactHits === parsed.meaningfulTokens.length ? 160 : 115;
+    }
+  }
+
+  if (
+    !titleEval.matchedAnyMeaningful &&
+    artistMatch.totalHits === 0 &&
+    !(parsed.compact.length >= 4 && artistCompact.includes(parsed.compact))
+  ) {
     return -300;
   }
 
@@ -354,7 +536,7 @@ function computeAlbumRelevanceScore(
   if (album.releaseDate) score += 8;
   if (album.trackCount && album.trackCount > 1) score += 10;
 
-  const combinedAlbumArtist = `${normalizeSearchText(album.title)} ${artistNorm}`;
+  const combinedAlbumArtist = `${titleNorm} ${artistNorm}`;
   const isCoverSpam = COVER_SPAM_TERMS.some(
     (term) => combinedAlbumArtist.includes(term) && !parsed.normalized.includes(term),
   );
@@ -386,7 +568,7 @@ function computeArtistRelevanceScore(
   return score;
 }
 
-function sortTracks(
+export function sortTracks(
   items: readonly UnifiedTrack[],
   sort: UnifiedSearchSort,
   query: string,
@@ -432,7 +614,7 @@ function sortTracks(
   return items;
 }
 
-function sortAlbums(
+export function sortAlbums(
   items: readonly UnifiedAlbum[],
   sort: UnifiedSearchSort,
   query: string,
@@ -465,7 +647,7 @@ function sortAlbums(
   return items;
 }
 
-function sortArtists(
+export function sortArtists(
   items: readonly UnifiedArtist[],
   sort: UnifiedSearchSort,
   query: string,

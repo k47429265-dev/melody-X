@@ -22,6 +22,7 @@ export interface SearchApiParams {
   limit?: number;
   page?: number;
   includeMockFallback?: boolean;
+  bypassCache?: boolean;
   signal?: AbortSignal;
 }
 
@@ -44,14 +45,67 @@ function createOfflineMockEngine(): MusicEngine {
 
 const offlineFallbackEngine = createOfflineMockEngine();
 
-// Lightweight bounded client-side search cache (15s TTL, max 25 entries) to avoid
-// redundant API calls when switching tabs or revisiting a recent query.
-const CLIENT_CACHE_TTL_MS = 15_000;
-const CLIENT_CACHE_MAX = 25;
+// Bounded client-side search cache (60s TTL, max 60 entries, LRU order) plus
+// in-flight request deduplication so tab switches and rapid repeats are instant.
+const CLIENT_CACHE_TTL_MS = 60_000;
+const CLIENT_CACHE_MAX = 60;
 const clientSearchCache = new Map<
   string,
   { expiresAt: number; value: UnifiedSearchResponse }
 >();
+const inFlightSearches = new Map<string, Promise<UnifiedSearchResponse>>();
+
+export function buildClientSearchCacheKey(params: {
+  query: string;
+  types: readonly MusicEntityType[];
+  providers?: readonly MusicProviderId[];
+  page: number;
+  limit: number;
+  sort: UnifiedSearchSort;
+  includeMockFallback?: boolean;
+}): string {
+  return JSON.stringify({
+    q: params.query.toLowerCase().replace(/\s+/g, ' ').trim(),
+    t: [...params.types].sort(),
+    p: params.providers ? [...params.providers].sort() : [],
+    pg: params.page,
+    l: params.limit,
+    s: params.sort,
+    m: Boolean(params.includeMockFallback),
+  });
+}
+
+export function clearClientSearchCache(): void {
+  clientSearchCache.clear();
+  inFlightSearches.clear();
+}
+
+function createAbortError(): Error {
+  const err = new Error('The operation was aborted.');
+  err.name = 'AbortError';
+  return err;
+}
+
+function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(createAbortError());
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(createAbortError());
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
 
 const LOCALHOST_HOSTNAMES = new Set([
   'localhost',
@@ -301,44 +355,83 @@ export const musicApiClient = {
     if (params.includeMockFallback) {
       url.searchParams.set('includeMockFallback', 'true');
     }
+    if (params.bypassCache) {
+      url.searchParams.set('bypassCache', 'true');
+    }
 
-    const cacheKey = url.toString();
-    const cached = clientSearchCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now()) {
-      return { ...cached.value, fromCache: true };
+    const cacheKey = buildClientSearchCacheKey({
+      query,
+      types,
+      providers: params.providers,
+      page,
+      limit,
+      sort,
+      includeMockFallback: params.includeMockFallback,
+    });
+
+    if (!params.bypassCache) {
+      const cached = clientSearchCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        // Refresh insertion order for LRU behavior
+        clientSearchCache.delete(cacheKey);
+        clientSearchCache.set(cacheKey, cached);
+        return { ...cached.value, fromCache: true };
+      }
+      if (cached) {
+        clientSearchCache.delete(cacheKey);
+      }
+
+      const existingInFlight = inFlightSearches.get(cacheKey);
+      if (existingInFlight) {
+        return raceWithAbort(existingInFlight, params.signal);
+      }
     }
 
     try {
-      const response = await fetch(url.toString(), {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-        signal: params.signal,
-      });
-
-      const payload = await parseApiJsonResponse<UnifiedSearchResponse>(
-        response,
-        'Music search',
-      );
-      if (
-        !payload ||
-        !Array.isArray(payload.tracks) ||
-        !Array.isArray(payload.albums) ||
-        !Array.isArray(payload.artists)
-      ) {
-        throw new Error('Music search returned an incomplete response.');
-      }
-
-      if (!payload.partialFailure) {
-        if (clientSearchCache.size >= CLIENT_CACHE_MAX) {
-          const oldest = clientSearchCache.keys().next().value;
-          if (oldest !== undefined) clientSearchCache.delete(oldest);
-        }
-        clientSearchCache.set(cacheKey, {
-          expiresAt: Date.now() + CLIENT_CACHE_TTL_MS,
-          value: payload,
+      const fetchPromise = (async (): Promise<UnifiedSearchResponse> => {
+        const response = await fetch(url.toString(), {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
         });
+
+        const payload = await parseApiJsonResponse<UnifiedSearchResponse>(
+          response,
+          'Music search',
+        );
+        if (
+          !payload ||
+          !Array.isArray(payload.tracks) ||
+          !Array.isArray(payload.albums) ||
+          !Array.isArray(payload.artists)
+        ) {
+          throw new Error('Music search returned an incomplete response.');
+        }
+
+        if (!payload.partialFailure) {
+          if (clientSearchCache.has(cacheKey)) {
+            clientSearchCache.delete(cacheKey);
+          } else if (clientSearchCache.size >= CLIENT_CACHE_MAX) {
+            const oldest = clientSearchCache.keys().next().value;
+            if (oldest !== undefined) clientSearchCache.delete(oldest);
+          }
+          clientSearchCache.set(cacheKey, {
+            expiresAt: Date.now() + CLIENT_CACHE_TTL_MS,
+            value: payload,
+          });
+        }
+        return payload;
+      })();
+
+      if (!params.bypassCache) {
+        inFlightSearches.set(cacheKey, fetchPromise);
+        fetchPromise.finally(() => {
+          if (inFlightSearches.get(cacheKey) === fetchPromise) {
+            inFlightSearches.delete(cacheKey);
+          }
+        }).catch(() => {});
       }
-      return payload;
+
+      return await raceWithAbort(fetchPromise, params.signal);
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
         throw error;

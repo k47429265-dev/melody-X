@@ -1261,6 +1261,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         const limit = parseBoundedInt(req.query.limit, 12, MIN_LIMIT, MAX_LIMIT);
         const page = parseBoundedInt(req.query.page, 1, MIN_PAGE, MAX_PAGE);
         const includeMockFallback = req.query.includeMockFallback === 'true';
+        const bypassCache = req.query.bypassCache === 'true';
 
         const result = await engine.search({
           query: rawQuery,
@@ -1270,6 +1271,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           limit,
           page,
           includeMockFallback,
+          bypassCache,
           signal: abortController.signal,
         });
 

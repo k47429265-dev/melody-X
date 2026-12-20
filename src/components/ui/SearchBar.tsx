@@ -1,4 +1,4 @@
-import { Search, X } from 'lucide-react';
+import { Loader2, Search, X } from 'lucide-react';
 import type { FormEvent } from 'react';
 
 interface SearchBarProps {
@@ -8,6 +8,7 @@ interface SearchBarProps {
   placeholder?: string;
   ariaLabel?: string;
   autoFocus?: boolean;
+  loading?: boolean;
 }
 
 export function SearchBar({
@@ -17,6 +18,7 @@ export function SearchBar({
   placeholder = 'Search songs, artists, albums, or playlists...',
   ariaLabel = 'Search music',
   autoFocus = false,
+  loading = false,
 }: SearchBarProps) {
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -25,10 +27,17 @@ export function SearchBar({
 
   return (
     <form onSubmit={handleSubmit} className="relative w-full max-w-2xl">
-      <Search
-        className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--accent)]/80"
-        aria-hidden="true"
-      />
+      {loading ? (
+        <Loader2
+          className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-[var(--accent)]"
+          aria-hidden="true"
+        />
+      ) : (
+        <Search
+          className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--accent)]/80"
+          aria-hidden="true"
+        />
+      )}
       <input
         type="search"
         value={value}

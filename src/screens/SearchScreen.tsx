@@ -3,15 +3,20 @@ import {
   AlertTriangle,
   Clock,
   Loader2,
+  Pause,
+  Play,
   RefreshCw,
   Search,
+  Sparkles,
   X,
 } from 'lucide-react';
 import {
+  formatDuration,
   MUSIC_CATEGORIES,
   type SearchScope,
   useLibraryStore,
   useNavigationStore,
+  usePlayerStore,
   usePreferencesStore,
 } from '../core';
 import { PlaylistCard } from '../components/music/PlaylistCard';
@@ -19,7 +24,9 @@ import {
   UnifiedAlbumCard,
   UnifiedArtistCard,
   UnifiedTrackRow,
+  unifiedTrackToDemoTrack,
 } from '../components/music/UnifiedResultCards';
+import { Artwork } from '../components/ui/Artwork';
 import { EmptyState } from '../components/ui/EmptyState';
 import { LoadingState } from '../components/ui/LoadingState';
 import { SearchBar } from '../components/ui/SearchBar';
@@ -30,6 +37,11 @@ import {
   deduplicateArtists,
   deduplicateTracks,
 } from '../services/music/core/MusicDeduplicator';
+import {
+  sortAlbums,
+  sortArtists,
+  sortTracks,
+} from '../services/music/core/MusicEngine';
 import type {
   MusicEntityType,
   MusicProviderId,
@@ -110,6 +122,38 @@ function scopeToEntityTypes(scope: SearchScope): MusicEntityType[] {
   }
 }
 
+function buildBroaderFallbackQueries(query: string): string[] {
+  const words = query
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w.length >= 2);
+  if (words.length < 2) return [];
+
+  const seen = new Set<string>([query.toLowerCase().trim()]);
+  const candidates: string[] = [];
+  const push = (term: string) => {
+    const clean = term.trim();
+    const key = clean.toLowerCase();
+    if (clean.length >= 2 && !seen.has(key)) {
+      seen.add(key);
+      candidates.push(clean);
+    }
+  };
+
+  if (words.length >= 3) {
+    push(words.slice(0, 2).join(' '));
+    push(words.slice(-2).join(' '));
+  }
+  // Offer longest meaningful individual tokens
+  const byLength = [...words].sort((a, b) => b.length - a.length);
+  for (const word of byLength) {
+    if (candidates.length >= 4) break;
+    push(word);
+  }
+
+  return candidates.slice(0, 4);
+}
+
 export function SearchScreen() {
   const searchQuery = useNavigationStore((s) => s.searchQuery);
   const setSearchQuery = useNavigationStore((s) => s.setSearchQuery);
@@ -118,16 +162,23 @@ export function SearchScreen() {
 
   const recentSearches = useLibraryStore((s) => s.recentSearches);
   const userPlaylists = useLibraryStore((s) => s.userPlaylists);
+  const listeningHistory = useLibraryStore((s) => s.listeningHistory);
   const addRecentSearch = useLibraryStore((s) => s.addRecentSearch);
   const removeRecentSearch = useLibraryStore((s) => s.removeRecentSearch);
   const clearRecentSearches = useLibraryStore((s) => s.clearRecentSearches);
 
   const preferredProviders = usePreferencesStore((s) => s.preferredProviders);
 
+  const currentTrack = usePlayerStore((s) => s.currentTrack);
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const playQueue = usePlayerStore((s) => s.playQueue);
+  const togglePlayPause = usePlayerStore((s) => s.togglePlayPause);
+
   const [sortBy, setSortBy] = useState<UnifiedSearchSort>('relevance');
   const [genreFilter, setGenreFilter] = useState<string>('All');
 
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [page, setPage] = useState(1);
@@ -157,12 +208,84 @@ export function SearchScreen() {
     );
   }, [effectiveQuery, searchScope, userPlaylists]);
 
+  const personalizedSuggestions = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    const add = (raw?: string | null) => {
+      const clean = (raw ?? '').trim();
+      if (!clean || clean.length < 2) return;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      list.push(clean);
+    };
+
+    // Blend top artists and genres from recent listening history
+    const artistCounts = new Map<string, number>();
+    const genreCounts = new Map<string, number>();
+    for (const entry of listeningHistory.slice(0, 40)) {
+      if (entry.artist && !/unknown/i.test(entry.artist)) {
+        artistCounts.set(entry.artist, (artistCounts.get(entry.artist) ?? 0) + 1);
+      }
+      if (entry.genre && !/^(general|other|unknown|music)$/i.test(entry.genre)) {
+        genreCounts.set(entry.genre, (genreCounts.get(entry.genre) ?? 0) + 1);
+      }
+    }
+
+    const topArtists = [...artistCounts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([name]) => name);
+    const topGenres = [...genreCounts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 2)
+      .map(([name]) => name);
+
+    topArtists.forEach(add);
+    topGenres.forEach(add);
+    DISCOVERY_SUGGESTIONS.forEach(add);
+
+    return list.slice(0, 10);
+  }, [listeningHistory]);
+
+  // Client-side instant re-sorting using the exact MusicEngine ranking rules.
+  const sortedTracks = useMemo(
+    () => sortTracks(tracks, sortBy, effectiveQuery),
+    [tracks, sortBy, effectiveQuery],
+  );
+  const sortedAlbums = useMemo(
+    () => sortAlbums(albums, sortBy, effectiveQuery),
+    [albums, sortBy, effectiveQuery],
+  );
+  const sortedArtists = useMemo(
+    () => sortArtists(artists, sortBy, effectiveQuery),
+    [artists, sortBy, effectiveQuery],
+  );
+
+  const topResultTrack = useMemo(() => {
+    if (searchScope !== 'all' || sortBy !== 'relevance' || sortedTracks.length === 0) {
+      return null;
+    }
+    return sortedTracks[0];
+  }, [searchScope, sortBy, sortedTracks]);
+
+  const remainingTracks = useMemo(() => {
+    if (!topResultTrack) return sortedTracks;
+    return sortedTracks.slice(1);
+  }, [topResultTrack, sortedTracks]);
+
+  const fallbackQueries = useMemo(
+    () => buildBroaderFallbackQueries(effectiveQuery),
+    [effectiveQuery],
+  );
+
   const executeDiscoverySearch = useCallback(
-    async (targetPage: number, append: boolean) => {
+    async (targetPage: number, append: boolean, bypassCache = false) => {
       const types = scopeToEntityTypes(searchScope);
       if (!effectiveQuery || types.length === 0) {
         activeAbortRef.current?.abort();
         setLoading(false);
+        setRefreshing(false);
         setLoadingMore(false);
         setErrorMessage(null);
         setSearchResponse(null);
@@ -178,6 +301,9 @@ export function SearchScreen() {
 
       if (append) {
         setLoadingMore(true);
+      } else if (bypassCache && (tracks.length > 0 || albums.length > 0 || artists.length > 0)) {
+        setRefreshing(true);
+        setErrorMessage(null);
       } else {
         setLoading(true);
         setErrorMessage(null);
@@ -185,17 +311,25 @@ export function SearchScreen() {
 
       try {
         const enabledEngineProviders = mapPreferenceIdsToEngineProviders(preferredProviders);
+        // When all real catalog providers are enabled, omit explicit provider list so
+        // MusicEngine applies Non-YouTube-First discovery and avoids unnecessary YouTube calls.
+        const hasAllProvidersEnabled =
+          enabledEngineProviders.length >= KNOWN_REAL_PROVIDERS.size &&
+          [...KNOWN_REAL_PROVIDERS].every((id) => enabledEngineProviders.includes(id));
         const providers: MusicProviderId[] | undefined =
-          enabledEngineProviders.length > 0 ? enabledEngineProviders : undefined;
+          hasAllProvidersEnabled || enabledEngineProviders.length === 0
+            ? undefined
+            : enabledEngineProviders;
 
         const response = await musicApiClient.search({
           query: effectiveQuery,
           types,
           providers,
-          sort: sortBy,
+          sort: 'relevance',
           limit: 12,
           page: targetPage,
           includeMockFallback: false,
+          bypassCache,
           signal: controller.signal,
         });
 
@@ -221,7 +355,7 @@ export function SearchScreen() {
             ? err.message
             : 'Unable to complete search right now. Please try again.';
         setErrorMessage(message);
-        if (!append) {
+        if (!append && !bypassCache) {
           setSearchResponse(null);
           setTracks([]);
           setAlbums([]);
@@ -230,17 +364,21 @@ export function SearchScreen() {
       } finally {
         if (!controller.signal.aborted) {
           setLoading(false);
+          setRefreshing(false);
           setLoadingMore(false);
         }
       }
     },
-    [effectiveQuery, searchScope, sortBy, preferredProviders],
+    // Intentionally exclude tracks/albums/artists lengths so refresh toggling stays stable
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [effectiveQuery, searchScope, preferredProviders],
   );
 
   useEffect(() => {
     if (!effectiveQuery) {
       activeAbortRef.current?.abort();
       setLoading(false);
+      setRefreshing(false);
       setLoadingMore(false);
       setErrorMessage(null);
       setSearchResponse(null);
@@ -252,8 +390,8 @@ export function SearchScreen() {
     }
 
     const timer = setTimeout(() => {
-      void executeDiscoverySearch(1, false);
-    }, 300);
+      void executeDiscoverySearch(1, false, false);
+    }, 200);
 
     return () => {
       clearTimeout(timer);
@@ -261,7 +399,6 @@ export function SearchScreen() {
   }, [
     effectiveQuery,
     searchScope,
-    sortBy,
     preferredProviders,
     retryToken,
     executeDiscoverySearch,
@@ -273,6 +410,13 @@ export function SearchScreen() {
     };
   }, []);
 
+  const persistCurrentSearch = useCallback(() => {
+    const clean = effectiveQuery.trim();
+    if (clean.length >= 2) {
+      addRecentSearch(clean);
+    }
+  }, [effectiveQuery, addRecentSearch]);
+
   const handleApplyQuery = (value: string) => {
     setGenreFilter('All');
     setSearchQuery(value);
@@ -281,14 +425,59 @@ export function SearchScreen() {
     }
   };
 
+  const handleRefresh = () => {
+    if (!effectiveQuery || refreshing) return;
+    void executeDiscoverySearch(1, false, true);
+  };
+
   const handleLoadMore = () => {
     if (!loadingMore && searchResponse?.hasMore) {
-      void executeDiscoverySearch(page + 1, true);
+      void executeDiscoverySearch(page + 1, true, false);
     }
   };
 
+  const handlePlayTopResult = () => {
+    if (!topResultTrack) return;
+    persistCurrentSearch();
+    const playableQueue = sortedTracks.map(unifiedTrackToDemoTrack);
+    const topPlayable = playableQueue[0];
+    if (!topPlayable) return;
+    const isSame =
+      currentTrack?.id === topPlayable.id ||
+      (currentTrack?.canonicalId &&
+        topPlayable.canonicalId &&
+        currentTrack.canonicalId === topPlayable.canonicalId);
+    if (isSame) {
+      togglePlayPause();
+    } else {
+      playQueue(playableQueue, 0, { contextLabel: `Search: ${effectiveQuery}` });
+    }
+  };
+
+  const topResultPlayable = useMemo(
+    () => (topResultTrack ? unifiedTrackToDemoTrack(topResultTrack) : null),
+    [topResultTrack],
+  );
+  const isTopResultActive = Boolean(
+    topResultPlayable &&
+      (currentTrack?.id === topResultPlayable.id ||
+        (currentTrack?.canonicalId &&
+          topResultPlayable.canonicalId &&
+          currentTrack.canonicalId === topResultPlayable.canonicalId)),
+  );
+  const isTopResultPlaying = isTopResultActive && isPlaying;
+
   const totalResultCount =
-    tracks.length + albums.length + artists.length + matchedPlaylists.length;
+    sortedTracks.length + sortedAlbums.length + sortedArtists.length + matchedPlaylists.length;
+
+  const scopeCounts: Record<SearchScope, number | null> = {
+    all: effectiveQuery && !loading ? totalResultCount : null,
+    tracks: effectiveQuery && !loading && sortedTracks.length > 0 ? sortedTracks.length : null,
+    albums: effectiveQuery && !loading && sortedAlbums.length > 0 ? sortedAlbums.length : null,
+    artists: effectiveQuery && !loading && sortedArtists.length > 0 ? sortedArtists.length : null,
+    playlists:
+      effectiveQuery && matchedPlaylists.length > 0 ? matchedPlaylists.length : null,
+  };
 
   return (
     <div className="space-y-8">
@@ -324,6 +513,7 @@ export function SearchScreen() {
 
         <SearchBar
           value={searchQuery}
+          loading={loading || refreshing}
           onChange={(val) => {
             setGenreFilter('All');
             setSearchQuery(val);
@@ -340,6 +530,7 @@ export function SearchScreen() {
         >
           {SCOPES.map((scope) => {
             const active = searchScope === scope.id;
+            const count = scopeCounts[scope.id];
             return (
               <button
                 key={scope.id}
@@ -347,13 +538,22 @@ export function SearchScreen() {
                 role="tab"
                 aria-selected={active}
                 onClick={() => setSearchScope(scope.id)}
-                className={`h-9 rounded-lg px-3.5 text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60 ${
+                className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60 ${
                   active
                     ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
                     : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-subtle)] hover:bg-[var(--bg-surface-elevated)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                {scope.label}
+                <span>{scope.label}</span>
+                {count !== null && count > 0 && (
+                  <span
+                    className={`font-mono-tabular text-[11px] ${
+                      active ? 'opacity-80' : 'text-[var(--text-muted)]'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -410,7 +610,7 @@ export function SearchScreen() {
               Suggested Searches
             </h2>
             <div className="flex flex-wrap gap-2">
-              {DISCOVERY_SUGGESTIONS.map((suggestion) => (
+              {personalizedSuggestions.map((suggestion) => (
                 <button
                   key={suggestion}
                   type="button"
@@ -456,12 +656,25 @@ export function SearchScreen() {
           </section>
         </div>
       ) : loading ? (
-        /* Loading Skeletons */
-        <div className="space-y-6" aria-busy="true">
+        /* Loading Skeletons + Instant Local Playlist Matches */
+        <div className="space-y-8" aria-busy="true">
           <div className="flex items-center gap-2 text-[13px] text-[var(--text-secondary)]">
             <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-text)]" />
             <span>Searching for &ldquo;{effectiveQuery}&rdquo;...</span>
           </div>
+          {matchedPlaylists.length > 0 && (
+            <section className="space-y-3">
+              <SectionHeader
+                title="Matching Playlists"
+                subtitle="From your library"
+              />
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+                {matchedPlaylists.map((playlist) => (
+                  <PlaylistCard key={playlist.id} playlist={playlist} />
+                ))}
+              </div>
+            </section>
+          )}
           <LoadingState variant="rows" count={5} />
           <LoadingState variant="cards" count={4} />
         </div>
@@ -488,11 +701,12 @@ export function SearchScreen() {
 
             <button
               type="button"
-              onClick={() => setRetryToken((t) => t + 1)}
-              className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              onClick={handleRefresh}
+              disabled={refreshing}
+              className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-60"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
-              <span>Refresh</span>
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
             </button>
           </div>
 
@@ -504,73 +718,163 @@ export function SearchScreen() {
           )}
 
           {totalResultCount === 0 ? (
-            <EmptyState
-              icon={<Search className="h-5 w-5" />}
-              title={`No results found for "${effectiveQuery}"`}
-              description="Try another artist, song title, or genre such as Jazz, Ambient, Beethoven, or Electronic."
-              actionLabel="Reset Search"
-              onAction={() => {
-                setSearchQuery('');
-                setGenreFilter('All');
-                setSearchScope('all');
-              }}
-            />
+            <div className="space-y-4">
+              <EmptyState
+                icon={<Search className="h-5 w-5" />}
+                title={`No results found for "${effectiveQuery}"`}
+                description="Try checking the spelling, searching a shorter phrase, or exploring a genre."
+                actionLabel="Reset Search"
+                onAction={() => {
+                  setSearchQuery('');
+                  setGenreFilter('All');
+                  setSearchScope('all');
+                }}
+              />
+              {fallbackQueries.length > 0 && (
+                <div className="flex flex-col items-center gap-2.5">
+                  <p className="text-[12px] font-medium text-[var(--text-muted)]">
+                    Try a broader search:
+                  </p>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    {fallbackQueries.map((term) => (
+                      <button
+                        key={term}
+                        type="button"
+                        onClick={() => handleApplyQuery(term)}
+                        className="h-9 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)]/50 hover:bg-[var(--bg-surface-elevated)] hover:text-[var(--text-primary)]"
+                      >
+                        {term}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
           ) : (
             <div className="space-y-9">
-              {tracks.length > 0 && (
+              {/* Top Result Hero Card (All scope, relevance sort) */}
+              {topResultTrack && (
                 <section className="space-y-3">
                   <SectionHeader
-                    title="Songs"
+                    title="Top Result"
                     rightSlot={
-                      <span className="font-mono-tabular text-[12px] text-[var(--text-muted)]">
-                        {tracks.length}
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent-text)]">
+                        <Sparkles className="h-3 w-3" />
+                        Best match
                       </span>
                     }
                   />
-                  <div className="divide-y divide-[var(--border-subtle)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
-                    {tracks.map((track, idx) => (
-                      <UnifiedTrackRow
-                        key={`${track.id}-${idx}`}
-                        track={track}
-                        index={idx}
-                        allTracks={tracks}
-                        contextLabel={`Search: ${effectiveQuery}`}
+                  <div className="group flex items-center gap-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-5 transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-elevated)]">
+                    <div className="h-16 w-16 sm:h-20 sm:w-20 shrink-0 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-hover)]">
+                      <Artwork
+                        src={topResultTrack.artworkUrl}
+                        alt={topResultTrack.title}
+                        size="md"
+                        className="h-full w-full"
                       />
-                    ))}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-display text-[19px] sm:text-[22px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+                        {topResultTrack.title}
+                      </p>
+                      <p className="mt-0.5 truncate text-[13px] sm:text-[14px] text-[var(--text-secondary)]">
+                        {topResultTrack.artist}
+                      </p>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-[var(--text-muted)]">
+                        <span>Song</span>
+                        {topResultTrack.album && topResultTrack.album !== topResultTrack.title && (
+                          <>
+                            <span aria-hidden="true">•</span>
+                            <span className="truncate max-w-[200px]">{topResultTrack.album}</span>
+                          </>
+                        )}
+                        {topResultTrack.duration !== null && topResultTrack.duration > 0 && (
+                          <>
+                            <span aria-hidden="true">•</span>
+                            <span className="font-mono-tabular">
+                              {formatDuration(topResultTrack.duration)}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handlePlayTopResult}
+                      aria-label={
+                        isTopResultPlaying
+                          ? `Pause ${topResultTrack.title}`
+                          : `Play ${topResultTrack.title}`
+                      }
+                      className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-ink)] shadow-lg transition-transform hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
+                    >
+                      {isTopResultPlaying ? (
+                        <Pause className="h-5 w-5 fill-current" />
+                      ) : (
+                        <Play className="h-5 w-5 fill-current translate-x-[1px]" />
+                      )}
+                    </button>
                   </div>
                 </section>
               )}
 
-              {albums.length > 0 && (
-                <section className="space-y-3">
+              {remainingTracks.length > 0 && (
+                <section className="space-y-3" onClickCapture={persistCurrentSearch}>
+                  <SectionHeader
+                    title={topResultTrack ? 'More Songs' : 'Songs'}
+                    rightSlot={
+                      <span className="font-mono-tabular text-[12px] text-[var(--text-muted)]">
+                        {sortedTracks.length}
+                      </span>
+                    }
+                  />
+                  <div className="divide-y divide-[var(--border-subtle)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
+                    {remainingTracks.map((track, idx) => {
+                      const queueIndex = topResultTrack ? idx + 1 : idx;
+                      return (
+                        <UnifiedTrackRow
+                          key={`${track.id}-${queueIndex}`}
+                          track={track}
+                          index={queueIndex}
+                          allTracks={sortedTracks}
+                          contextLabel={`Search: ${effectiveQuery}`}
+                        />
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {sortedAlbums.length > 0 && (
+                <section className="space-y-3" onClickCapture={persistCurrentSearch}>
                   <SectionHeader
                     title="Albums"
                     rightSlot={
                       <span className="font-mono-tabular text-[12px] text-[var(--text-muted)]">
-                        {albums.length}
+                        {sortedAlbums.length}
                       </span>
                     }
                   />
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-                    {albums.map((album) => (
+                    {sortedAlbums.map((album) => (
                       <UnifiedAlbumCard key={album.id} album={album} />
                     ))}
                   </div>
                 </section>
               )}
 
-              {artists.length > 0 && (
-                <section className="space-y-3">
+              {sortedArtists.length > 0 && (
+                <section className="space-y-3" onClickCapture={persistCurrentSearch}>
                   <SectionHeader
                     title="Artists"
                     rightSlot={
                       <span className="font-mono-tabular text-[12px] text-[var(--text-muted)]">
-                        {artists.length}
+                        {sortedArtists.length}
                       </span>
                     }
                   />
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-                    {artists.map((artist) => (
+                    {sortedArtists.map((artist) => (
                       <UnifiedArtistCard key={artist.id} artist={artist} />
                     ))}
                   </div>
@@ -578,7 +882,7 @@ export function SearchScreen() {
               )}
 
               {matchedPlaylists.length > 0 && (
-                <section className="space-y-3">
+                <section className="space-y-3" onClickCapture={persistCurrentSearch}>
                   <SectionHeader
                     title="Playlists"
                     subtitle="Your saved playlists"

@@ -35,7 +35,7 @@ export class SearchCache {
     includeMockFallback: boolean;
   }): string {
     return JSON.stringify({
-      q: parts.query.toLowerCase().trim(),
+      q: parts.query.toLowerCase().replace(/\s+/g, ' ').trim(),
       t: [...parts.types].sort(),
       p: [...parts.providers].sort(),
       pg: parts.page,
