@@ -37,24 +37,24 @@ export interface RouteDefinition {
 export const APP_ROUTES: readonly RouteDefinition[] = [
   {
     id: 'home',
-    label: 'Home',
-    shortLabel: 'Home',
+    label: 'Flow',
+    shortLabel: 'Flow',
     description: 'Personalized discovery and quick listening',
     section: 'discover',
     expoPath: '/(tabs)/index',
   },
   {
     id: 'explore',
-    label: 'Explore',
-    shortLabel: 'Explore',
-    description: 'New releases, categories, and trending artists',
+    label: 'Discover',
+    shortLabel: 'Discover',
+    description: 'Search songs, global charts, new releases, and genres',
     section: 'discover',
     expoPath: '/(tabs)/explore',
   },
   {
     id: 'search',
     label: 'Search',
-    shortLabel: 'Search',
+    shortLabel: 'Discover',
     description: 'Search songs, artists, albums, and playlists',
     section: 'discover',
     expoPath: '/(tabs)/search',
@@ -104,7 +104,6 @@ export const APP_ROUTES: readonly RouteDefinition[] = [
 export const MOBILE_BOTTOM_ROUTES: readonly AppRoute[] = [
   'home',
   'explore',
-  'search',
   'library',
 ] as const;
 

@@ -34,7 +34,6 @@ import { LibraryScreen } from './screens/LibraryScreen';
 import { ListeningStatsScreen } from './screens/ListeningStatsScreen';
 import { PlaylistDetailScreen } from './screens/PlaylistDetailScreen';
 import { PlaylistsScreen } from './screens/PlaylistsScreen';
-import { SearchScreen } from './screens/SearchScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 
 function ActiveScreen({ onCreatePlaylist }: { onCreatePlaylist: () => void }) {
@@ -46,7 +45,7 @@ function ActiveScreen({ onCreatePlaylist }: { onCreatePlaylist: () => void }) {
     case 'explore':
       return <ExploreScreen />;
     case 'search':
-      return <SearchScreen />;
+      return <ExploreScreen focusSearch />;
     case 'library':
       return <LibraryScreen onCreatePlaylist={onCreatePlaylist} />;
     case 'playlists':
@@ -164,8 +163,10 @@ export default function App() {
               id="main-content"
               ref={mainScrollRef}
               tabIndex={-1}
-              className={`relative flex-1 overflow-y-auto app-ambient app-grid-stage ${
-                hasActiveEmbed && !isExpandedPlayerOpen ? 'pb-[396px]' : 'pb-[148px]'
+              className={`relative flex-1 overflow-y-auto overflow-x-hidden app-ambient app-grid-stage ${
+                hasActiveEmbed && !isExpandedPlayerOpen
+                  ? 'pb-[calc(412px+env(safe-area-inset-bottom,0px))]'
+                  : 'pb-[calc(168px+env(safe-area-inset-bottom,0px))]'
               } md:pb-10 focus:outline-none`}
             >
               {/* Cosmic liquid gradient blobs (rendered exclusively in Lucidbloom mode) */}

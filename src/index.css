@@ -165,46 +165,46 @@
    6 CURATED DESIGN DIRECTIONS (Adapted from Design Direction Explorer)
    ========================================================================== */
 
-/* 1. PENUMBRA — Minimal Dark */
+/* 1. PENUMBRA — Cinematic Dark Mint-Teal (Default Flow Theme) */
 [data-design='penumbra'] {
-  --bg-canvas: #0d0e11;
-  --bg-sidebar: #101216;
-  --bg-player: rgba(13, 14, 17, 0.96);
-  --bg-surface: #13151a;
-  --bg-surface-elevated: #191c22;
-  --bg-surface-hover: #20242c;
-  --border-subtle: #24272f;
-  --border-strong: #363b47;
+  --bg-canvas: #050807;
+  --bg-sidebar: #080d0b;
+  --bg-player: rgba(8, 14, 12, 0.88);
+  --bg-surface: #0d1412;
+  --bg-surface-elevated: #131e1b;
+  --bg-surface-hover: #1a2824;
+  --border-subtle: rgba(148, 226, 198, 0.11);
+  --border-strong: rgba(123, 240, 196, 0.28);
   --border-width: 1px;
-  --text-primary: #f1f3f5;
-  --text-secondary: #9aa1ad;
-  --text-muted: #636b78;
-  --accent: #e2e8f0;
-  --accent-hover: #ffffff;
-  --accent-soft: rgba(226, 232, 240, 0.12);
-  --accent-text: #e2e8f0;
-  --accent-ink: #0d0e11;
-  --ambient-glow: rgba(148, 163, 184, 0.08);
-  --hero-glow: radial-gradient(circle at 80% 20%, rgba(148, 163, 184, 0.08), transparent 55%);
+  --text-primary: #f3f8f6;
+  --text-secondary: #9bb1a8;
+  --text-muted: #6b8279;
+  --accent: #7cf0c4;
+  --accent-hover: #9ef6d4;
+  --accent-soft: rgba(124, 240, 196, 0.13);
+  --accent-text: #7cf0c4;
+  --accent-ink: #041711;
+  --ambient-glow: rgba(45, 212, 160, 0.17);
+  --hero-glow: radial-gradient(circle at 86% 18%, rgba(52, 211, 153, 0.22), rgba(20, 184, 166, 0.08) 40%, transparent 68%);
   --grid-line-color: transparent;
-  --slider-track: #24272f;
-  --slider-fill: #e2e8f0;
-  --slider-thumb: #f1f3f5;
-  --scrollbar-thumb: #24272f;
-  --scrollbar-hover: #363b47;
-  --font-display: 'Cormorant Garamond', Georgia, serif;
-  --font-body: 'Inter', system-ui, -apple-system, sans-serif;
+  --slider-track: rgba(155, 177, 168, 0.22);
+  --slider-fill: #7cf0c4;
+  --slider-thumb: #f3f8f6;
+  --scrollbar-thumb: rgba(124, 240, 196, 0.18);
+  --scrollbar-hover: rgba(124, 240, 196, 0.34);
+  --font-display: 'Fraunces', 'Cormorant Garamond', Georgia, serif;
+  --font-body: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
   --font-weight-body: 400;
   --font-weight-heading: 600;
-  --radius-card: 8px;
-  --radius-control: 6px;
-  --radius-art: 6px;
+  --radius-card: 18px;
+  --radius-control: 12px;
+  --radius-art: 14px;
   --surface-card: var(--bg-surface);
   --surface-card-elevated: var(--bg-surface-elevated);
   --surface-blur: blur(0px);
-  --card-shadow: 0 1px 0 rgba(255, 255, 255, 0.03);
+  --card-shadow: 0 10px 30px -18px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.03);
   --specular-border: var(--border-subtle);
-  --headline-tracking: -0.015em;
+  --headline-tracking: -0.02em;
 }
 
 /* 2. MARQUE — Violet & Lavender */
@@ -460,6 +460,12 @@
     var(--ambient-glow) 0%,
     transparent 100%
   );
+}
+
+[data-design='penumbra'] .app-ambient {
+  background-image:
+    radial-gradient(ellipse 68% 36% at 88% 8%, rgba(45, 212, 160, 0.18) 0%, rgba(16, 185, 129, 0.06) 40%, transparent 72%),
+    radial-gradient(ellipse 52% 28% at 15% 2%, rgba(20, 184, 166, 0.07) 0%, transparent 65%);
 }
 
 [data-design='liquid-glass'] .app-ambient {
@@ -749,6 +755,32 @@ input[type='range'].obsidian-slider::-moz-range-thumb {
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+/* Editorial Flow greeting gradient & safe-area spacing */
+.greeting-gradient {
+  background-image: linear-gradient(96deg, #f8fcfa 18%, #c9f9e4 58%, #6ee7b7 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+[data-theme='light'] .greeting-gradient,
+[data-design='cirrus'] .greeting-gradient {
+  background-image: none;
+  color: var(--text-primary);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.font-display-tight {
+  text-wrap: balance;
 }
 
 @media (prefers-reduced-motion: reduce) {

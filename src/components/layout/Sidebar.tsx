@@ -28,7 +28,7 @@ export function Sidebar({ onCreatePlaylist }: SidebarProps) {
   const syncStatus = useAuthStore((s) => s.syncStatus);
   const openAuthModal = useAuthStore((s) => s.openAuthModal);
 
-  const discoverRoutes = APP_ROUTES.filter((r) => r.section === 'discover');
+  const discoverRoutes = APP_ROUTES.filter((r) => r.section === 'discover' && r.id !== 'search');
   const personalRoutes = APP_ROUTES.filter((r) => r.section === 'personal');
   const systemRoutes = APP_ROUTES.filter((r) => r.section === 'system');
 

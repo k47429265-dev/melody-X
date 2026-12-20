@@ -95,17 +95,17 @@ export function MiniPlayer() {
 
   const playerContainerClass =
     uiDesign === 'liquid-glass'
-      ? 'fixed bottom-16 left-0 right-0 z-30 md:static md:bottom-auto md:mx-3 md:mb-3 md:rounded-[24px] md:border md:border-[var(--specular-border)] md:shadow-2xl md:shadow-black/35 border-t border-[var(--border-subtle)] bg-[var(--bg-player)] backdrop-blur-xl'
+      ? 'fixed bottom-[calc(68px+env(safe-area-inset-bottom,0px))] left-2.5 right-2.5 z-30 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-player)] backdrop-blur-xl shadow-[0_12px_36px_rgba(0,0,0,0.58)] md:static md:bottom-auto md:left-auto md:right-auto md:mx-3 md:mb-3 md:rounded-[24px] md:border-[var(--specular-border)] md:shadow-2xl md:shadow-black/35'
       : uiDesign === 'aether' || uiDesign === 'lucidbloom'
-        ? 'fixed bottom-16 left-0 right-0 z-30 md:static md:bottom-auto border-t border-[var(--border-subtle)] bg-[var(--bg-player)] backdrop-blur-xl'
+        ? 'fixed bottom-[calc(68px+env(safe-area-inset-bottom,0px))] left-2.5 right-2.5 z-30 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-player)] backdrop-blur-xl shadow-[0_12px_36px_rgba(0,0,0,0.58)] md:static md:bottom-auto md:left-auto md:right-auto md:rounded-none md:border-x-0 md:border-b-0 md:shadow-none'
         : uiDesign === 'editorial-vinyl' || uiDesign === 'cairn'
-          ? 'fixed bottom-16 left-0 right-0 z-30 md:static md:bottom-auto border-t border-[var(--border-strong)] bg-[var(--bg-canvas)]/95 backdrop-blur-md'
-          : 'fixed bottom-16 left-0 right-0 z-30 md:static md:bottom-auto border-t border-[var(--border-subtle)] bg-[var(--bg-player)] backdrop-blur-md';
+          ? 'fixed bottom-[calc(68px+env(safe-area-inset-bottom,0px))] left-2.5 right-2.5 z-30 rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-canvas)]/95 backdrop-blur-md shadow-[0_12px_36px_rgba(0,0,0,0.58)] md:static md:bottom-auto md:left-auto md:right-auto md:rounded-none md:border-x-0 md:border-b-0 md:shadow-none'
+          : 'fixed bottom-[calc(68px+env(safe-area-inset-bottom,0px))] left-2.5 right-2.5 z-30 rounded-2xl border border-[var(--border-strong)]/60 bg-[#0b1311]/92 backdrop-blur-xl shadow-[0_12px_36px_rgba(0,0,0,0.62)] md:static md:bottom-auto md:left-auto md:right-auto md:rounded-none md:border-x-0 md:border-b-0 md:border-t md:border-[var(--border-subtle)] md:bg-[var(--bg-player)] md:shadow-none';
 
   return (
     <section
       aria-label="Music player"
-      className={playerContainerClass}
+      className={`${playerContainerClass} overflow-hidden md:overflow-visible`}
     >
       {/* Inline playback error / external-only notice */}
       {error && (

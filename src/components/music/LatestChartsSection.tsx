@@ -69,11 +69,11 @@ export function LatestChartsSection({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex max-w-full flex-wrap items-center gap-2">
             <div
               role="tablist"
               aria-label="Filter latest and trending songs"
-              className="inline-flex rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1"
+              className="inline-flex max-w-full overflow-x-auto no-scrollbar rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1"
             >
               {(
                 [
@@ -90,7 +90,7 @@ export function LatestChartsSection({
                     role="tab"
                     aria-selected={selected}
                     onClick={() => setActiveTab(tab.id)}
-                    className={`rounded-lg px-3 py-1.5 text-[12px] font-medium transition-colors whitespace-nowrap ${
+                    className={`rounded-full px-3.5 py-1.5 text-[12px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                       selected
                         ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
