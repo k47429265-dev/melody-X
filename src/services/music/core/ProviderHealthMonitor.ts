@@ -16,11 +16,15 @@ interface MutableHealthRecord {
   failureCount: number;
   consecutiveFailures: number;
   rateLimitedUntil: string | null;
+  unavailableUntil: string | null;
   lastErrorCode: MusicErrorCode | null;
   lastErrorMessage: string | null;
 }
 
 const MAX_SANPLE_WINDOW = 50;
+const TIMEOUT_COOLDOWN_THRESHOLD = 2;
+const BASE_TIMEOUT_COOLDOWN_MS = 60_000;
+const MAX_TIMEOUT_COOLDOWN_MS = 5 * 60_000;
 
 /**
  * Tracks live per-provider health metrics (latency, success/failure timestamps,
@@ -43,6 +47,7 @@ export class ProviderHealthMonitor {
         failureCount: 0,
         consecutiveFailures: 0,
         rateLimitedUntil: null,
+        unavailableUntil: null,
         lastErrorCode: null,
         lastErrorMessage: null,
       };
@@ -71,6 +76,7 @@ export class ProviderHealthMonitor {
     rec.successCount += 1;
     rec.consecutiveFailures = 0;
     rec.rateLimitedUntil = null;
+    rec.unavailableUntil = null;
     rec.lastErrorCode = null;
     rec.lastErrorMessage = null;
   }
@@ -96,6 +102,16 @@ export class ProviderHealthMonitor {
     if (options.errorCode === 'RATE_LIMITED') {
       const waitSec = Math.min(Math.max(options.retryAfterSec ?? 60, 5), 3600);
       rec.rateLimitedUntil = new Date(Date.now() + waitSec * 1000).toISOString();
+    } else if (
+      (options.errorCode === 'TIMEOUT' || options.errorCode === 'NETWORK_ERROR') &&
+      rec.consecutiveFailures >= TIMEOUT_COOLDOWN_THRESHOLD
+    ) {
+      const exponent = Math.min(rec.consecutiveFailures - TIMEOUT_COOLDOWN_THRESHOLD, 3);
+      const cooldownMs = Math.min(
+        BASE_TIMEOUT_COOLDOWN_MS * 2 ** exponent,
+        MAX_TIMEOUT_COOLDOWN_MS,
+      );
+      rec.unavailableUntil = new Date(Date.now() + cooldownMs).toISOString();
     }
   }
 
@@ -103,6 +119,12 @@ export class ProviderHealthMonitor {
     const rec = this.records.get(providerId);
     if (!rec?.rateLimitedUntil) return false;
     return Date.parse(rec.rateLimitedUntil) > Date.now();
+  }
+
+  isTemporarilyUnavailable(providerId: MusicProviderId): boolean {
+    const rec = this.records.get(providerId);
+    if (!rec?.unavailableUntil) return false;
+    return Date.parse(rec.unavailableUntil) > Date.now();
   }
 
   getSnapshot(

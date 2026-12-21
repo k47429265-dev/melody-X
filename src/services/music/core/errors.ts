@@ -112,7 +112,8 @@ export function toSafeMusicError(
 
   if (error instanceof Error) {
     if (error.name === 'AbortError') {
-      const isTimeout = error.message.toLowerCase().includes('timeout');
+      const lowerMsg = error.message.toLowerCase();
+      const isTimeout = lowerMsg.includes('timeout') || lowerMsg.includes('timed out');
       return new MusicEngineError({
         code: isTimeout ? 'TIMEOUT' : 'CANCELLED',
         message: isTimeout

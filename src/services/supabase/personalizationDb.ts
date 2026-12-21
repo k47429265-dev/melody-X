@@ -9,6 +9,7 @@ import type {
   AffinityScoreEntry,
   ListeningHistoryEntry,
   RecommendationCacheRow,
+  RecommendationHistoryRow,
   UserMusicPreferencesRow,
 } from './types';
 import type { RecordedPlaybackEvent } from '../stats/ListeningStatsEngine';
@@ -272,6 +273,139 @@ export async function upsertRecommendationCache(
     },
     { onConflict: 'user_id' },
   );
+  return !error;
+}
+
+export interface RecommendationHistoryUpsertInput {
+  readonly canonicalTrackId: string;
+  readonly trackId: string;
+  readonly title: string;
+  readonly artist: string;
+  readonly genre?: string | null;
+  readonly providerId?: string | null;
+  readonly recommendedAt: string;
+  readonly timesRecommended?: number;
+  readonly played?: boolean;
+  readonly liked?: boolean;
+  readonly skipped?: boolean;
+  readonly lastInteractionAt?: string | null;
+}
+
+function isMissingTableError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  if (error.code === '42P01' || error.code === 'PGRST205') return true;
+  return Boolean(error.message && /relation .*recommendation_history.* does not exist/i.test(error.message));
+}
+
+function sanitizeTextField(value: string | null | undefined, maxLen: number): string {
+  return String(value ?? '')
+    .trim()
+    .slice(0, maxLen);
+}
+
+export async function fetchRecommendationHistory(
+  userId: string,
+  limit = 150,
+): Promise<RecommendationHistoryRow[]> {
+  const client = getSupabaseClient();
+  if (!client || !userId) return [];
+
+  const boundedLimit = Math.max(1, Math.min(250, Math.round(limit)));
+  const { data, error } = await client
+    .from('recommendation_history')
+    .select(
+      'user_id, canonical_track_id, track_id, title, artist, genre, provider_id, recommended_at, times_recommended, played, liked, skipped, last_interaction_at',
+    )
+    .eq('user_id', userId)
+    .order('recommended_at', { ascending: false })
+    .limit(boundedLimit);
+
+  if (error || !Array.isArray(data)) {
+    if (isMissingTableError(error)) return [];
+    return [];
+  }
+  return data as RecommendationHistoryRow[];
+}
+
+export async function upsertRecommendationHistoryBatch(
+  userId: string,
+  entries: readonly RecommendationHistoryUpsertInput[],
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client || !userId || entries.length === 0) return false;
+
+  // Deduplicate by canonicalTrackId before sending so ON CONFLICT never hits duplicate keys in one batch
+  const deduped = new Map<string, RecommendationHistoryUpsertInput>();
+  for (const entry of entries.slice(0, 80)) {
+    const canon = sanitizeTextField(entry.canonicalTrackId, 300);
+    const title = sanitizeTextField(entry.title, 300);
+    const trackId = sanitizeTextField(entry.trackId, 300);
+    if (!canon || !title || !trackId) continue;
+    deduped.set(canon, entry);
+  }
+
+  if (deduped.size === 0) return false;
+
+  const nowIso = new Date().toISOString();
+  const rows = Array.from(deduped.values()).map((entry) => ({
+    user_id: userId,
+    canonical_track_id: sanitizeTextField(entry.canonicalTrackId, 300),
+    track_id: sanitizeTextField(entry.trackId, 300),
+    title: sanitizeTextField(entry.title, 300),
+    artist: sanitizeTextField(entry.artist, 300),
+    genre: entry.genre ? sanitizeTextField(entry.genre, 120) : null,
+    provider_id: entry.providerId ? sanitizeTextField(entry.providerId, 80) : null,
+    recommended_at:
+      entry.recommendedAt && !Number.isNaN(Date.parse(entry.recommendedAt))
+        ? new Date(entry.recommendedAt).toISOString()
+        : nowIso,
+    times_recommended: Math.max(1, Math.min(10_000, Math.round(entry.timesRecommended ?? 1))),
+    played: Boolean(entry.played),
+    liked: Boolean(entry.liked),
+    skipped: Boolean(entry.skipped),
+    last_interaction_at:
+      entry.lastInteractionAt && !Number.isNaN(Date.parse(entry.lastInteractionAt))
+        ? new Date(entry.lastInteractionAt).toISOString()
+        : null,
+    updated_at: nowIso,
+  }));
+
+  const { error } = await client
+    .from('recommendation_history')
+    .upsert(rows, { onConflict: 'user_id,canonical_track_id' });
+
+  if (error && isMissingTableError(error)) return false;
+  return !error;
+}
+
+export async function updateRecommendationHistoryFeedback(
+  userId: string,
+  canonicalTrackId: string,
+  feedback: {
+    readonly played?: boolean;
+    readonly liked?: boolean;
+    readonly skipped?: boolean;
+  },
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  const canon = sanitizeTextField(canonicalTrackId, 300);
+  if (!client || !userId || !canon) return false;
+
+  const patch: Record<string, unknown> = {
+    last_interaction_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+  if (feedback.played !== undefined) patch.played = Boolean(feedback.played);
+  if (feedback.liked !== undefined) patch.liked = Boolean(feedback.liked);
+  if (feedback.skipped !== undefined) patch.skipped = Boolean(feedback.skipped);
+
+  const { error } = await client
+    .from('recommendation_history')
+    .update(patch)
+    .eq('user_id', userId)
+    .eq('canonical_track_id', canon);
+
+  if (error && isMissingTableError(error)) return false;
   return !error;
 }
 

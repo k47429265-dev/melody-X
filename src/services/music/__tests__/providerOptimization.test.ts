@@ -12,6 +12,7 @@ import { checkOfflineEligibility } from '../../offline/OfflineDownloadManager';
 import { MusicEngine } from '../core/MusicEngine';
 import type { MusicProvider } from '../core/MusicProvider';
 import { MusicRegistry } from '../core/MusicRegistry';
+import { ProviderHealthMonitor } from '../core/ProviderHealthMonitor';
 import type {
   MusicProviderId,
   MusicProviderInfo,
@@ -278,3 +279,57 @@ test('SourceManagementSection renders Active Providers and Optional Providers an
   assert.equal(source.includes('clearClientSearchCache'), true);
   assert.equal(source.includes('Not yet measured'), true);
 });
+
+test('ProviderHealthMonitor pauses repeatedly timing-out providers and recovers on success', async () => {
+  let calls = 0;
+  const registry = new MusicRegistry();
+  const stub = makeStubProvider({
+    id: 'ccmixter',
+    displayName: 'ccMixter',
+    delayMs: 0,
+    tracks: [],
+  });
+  const hangingProvider: MusicProvider = {
+    ...stub,
+    async searchTracks() {
+      calls += 1;
+      throw new DOMException('Request timed out', 'AbortError');
+    },
+  };
+  registry.register(hangingProvider);
+
+  const monitor = new ProviderHealthMonitor();
+  const engine = new MusicEngine(registry, {
+    healthMonitor: monitor,
+    enableCache: false,
+    defaultTimeoutMs: 500,
+  });
+
+  // First 2 timeouts trigger temporary cooldown
+  await engine.search({ query: 'one', types: ['track'], providers: ['ccmixter'] });
+  assert.equal(monitor.isTemporarilyUnavailable('ccmixter'), false);
+  await engine.search({ query: 'two', types: ['track'], providers: ['ccmixter'] });
+  assert.equal(monitor.isTemporarilyUnavailable('ccmixter'), true);
+  assert.equal(calls, 2);
+
+  // Third search during cooldown short-circuits cleanly with durationMs: 0
+  const skipped = await engine.search({ query: 'three', types: ['track'], providers: ['ccmixter'] });
+  assert.equal(calls, 2, 'Timed-out provider must not be called during cooldown');
+  assert.equal(skipped.providerStatuses[0]?.durationMs, 0);
+  assert.equal(skipped.providerStatuses[0]?.status, 'timeout');
+
+  // Recovery clears cooldown immediately
+  monitor.recordSuccess('ccmixter', 120);
+  assert.equal(monitor.isTemporarilyUnavailable('ccmixter'), false);
+});
+
+test('usePersonalizedFeed respects active preferredProviders, timeoutMs, and fastSettle', () => {
+  const source = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/services/recommendations/usePersonalizedFeed.ts'),
+    'utf8',
+  );
+  assert.equal(source.includes('providers: providersToQuery'), true);
+  assert.equal(source.includes('timeoutMs: providerTimeoutMs'), true);
+  assert.equal(source.includes('fastSettle: true'), true);
+});
+

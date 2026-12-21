@@ -9,6 +9,157 @@ import type { EqualizerPresetId, EqualizerSettings } from '../playback/WebAudioE
 import { DEFAULT_EQUALIZER_SETTINGS, EQUALIZER_PRESETS, clampBandGain } from '../playback/WebAudioEqualizer';
 
 const PERSONALIZATION_STORAGE_KEY = 'unified_music_personalization_v1';
+const RECOMMENDATION_HISTORY_KEY_PREFIX = 'melodyx_rec_history_v1:';
+const MAX_RECOMMENDATION_HISTORY_ENTRIES = 200;
+const RE_DISPLAY_COUNT_WINDOW_MS = 10 * 60 * 1000; // 10 min window avoids double-counting re-renders
+
+export interface RecommendationHistoryEntry {
+  readonly canonicalId: string;
+  readonly trackId: string;
+  readonly title: string;
+  readonly artist: string;
+  readonly genre?: string;
+  readonly providerId?: string;
+  readonly recommendedAt: string;
+  readonly timesRecommended: number;
+  readonly played: boolean;
+  readonly liked: boolean;
+  readonly skipped: boolean;
+  readonly lastInteractionAt?: string;
+}
+
+export function normalizeRecommendationScope(userId?: string | null): string {
+  const clean = (userId ?? '').trim();
+  if (!clean) return 'guest';
+  return clean.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80) || 'guest';
+}
+
+export function getRecommendationHistoryStorageKey(userId?: string | null): string {
+  return `${RECOMMENDATION_HISTORY_KEY_PREFIX}${normalizeRecommendationScope(userId)}`;
+}
+
+function normalizeRecommendationHistoryEntry(
+  raw: unknown,
+): RecommendationHistoryEntry | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const item = raw as Partial<RecommendationHistoryEntry>;
+  const canonicalId = typeof item.canonicalId === 'string' ? item.canonicalId.trim().slice(0, 300) : '';
+  const trackId = typeof item.trackId === 'string' ? item.trackId.trim().slice(0, 300) : '';
+  const title = typeof item.title === 'string' ? item.title.trim().slice(0, 300) : '';
+  if (!canonicalId || !trackId || !title) return null;
+  const recommendedAt =
+    typeof item.recommendedAt === 'string' && !Number.isNaN(Date.parse(item.recommendedAt))
+      ? new Date(item.recommendedAt).toISOString()
+      : new Date().toISOString();
+  const timesRecommended =
+    typeof item.timesRecommended === 'number' && Number.isFinite(item.timesRecommended)
+      ? Math.max(1, Math.min(10_000, Math.round(item.timesRecommended)))
+      : 1;
+  const lastInteractionAt =
+    typeof item.lastInteractionAt === 'string' && !Number.isNaN(Date.parse(item.lastInteractionAt))
+      ? new Date(item.lastInteractionAt).toISOString()
+      : undefined;
+
+  return {
+    canonicalId,
+    trackId,
+    title,
+    artist: typeof item.artist === 'string' ? item.artist.trim().slice(0, 300) : '',
+    genre: typeof item.genre === 'string' && item.genre.trim() ? item.genre.trim().slice(0, 120) : undefined,
+    providerId:
+      typeof item.providerId === 'string' && item.providerId.trim()
+        ? item.providerId.trim().slice(0, 80)
+        : undefined,
+    recommendedAt,
+    timesRecommended,
+    played: Boolean(item.played),
+    liked: Boolean(item.liked),
+    skipped: Boolean(item.skipped),
+    ...(lastInteractionAt ? { lastInteractionAt } : {}),
+  };
+}
+
+export function mergeRecommendationHistoryEntries(
+  primary: readonly RecommendationHistoryEntry[],
+  secondary: readonly RecommendationHistoryEntry[],
+  maxEntries = MAX_RECOMMENDATION_HISTORY_ENTRIES,
+): RecommendationHistoryEntry[] {
+  const byCanonical = new Map<string, RecommendationHistoryEntry>();
+
+  const upsert = (entry: RecommendationHistoryEntry) => {
+    const existing = byCanonical.get(entry.canonicalId);
+    if (!existing) {
+      byCanonical.set(entry.canonicalId, entry);
+      return;
+    }
+    const existingRecMs = Date.parse(existing.recommendedAt) || 0;
+    const incomingRecMs = Date.parse(entry.recommendedAt) || 0;
+    const newerRec = incomingRecMs >= existingRecMs ? entry : existing;
+
+    const existingIntMs = existing.lastInteractionAt ? Date.parse(existing.lastInteractionAt) || 0 : 0;
+    const incomingIntMs = entry.lastInteractionAt ? Date.parse(entry.lastInteractionAt) || 0 : 0;
+    const lastInteractionAt =
+      incomingIntMs > existingIntMs
+        ? entry.lastInteractionAt
+        : existing.lastInteractionAt ?? entry.lastInteractionAt;
+
+    byCanonical.set(entry.canonicalId, {
+      canonicalId: existing.canonicalId,
+      trackId: newerRec.trackId || existing.trackId,
+      title: newerRec.title || existing.title,
+      artist: newerRec.artist || existing.artist,
+      genre: newerRec.genre || existing.genre,
+      providerId: newerRec.providerId || existing.providerId,
+      recommendedAt: newerRec.recommendedAt,
+      timesRecommended: Math.max(existing.timesRecommended, entry.timesRecommended),
+      played: existing.played || entry.played,
+      liked: existing.liked || entry.liked,
+      skipped: existing.skipped || entry.skipped,
+      ...(lastInteractionAt ? { lastInteractionAt } : {}),
+    });
+  };
+
+  for (const item of primary) upsert(item);
+  for (const item of secondary) upsert(item);
+
+  return Array.from(byCanonical.values())
+    .sort((a, b) => Date.parse(b.recommendedAt) - Date.parse(a.recommendedAt))
+    .slice(0, maxEntries);
+}
+
+export function loadRecommendationHistoryForScope(
+  userId?: string | null,
+): RecommendationHistoryEntry[] {
+  try {
+    const raw = getStorageAdapter().getItem(getRecommendationHistoryStorageKey(userId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const normalized: RecommendationHistoryEntry[] = [];
+    for (const item of parsed) {
+      const clean = normalizeRecommendationHistoryEntry(item);
+      if (clean) normalized.push(clean);
+    }
+    return mergeRecommendationHistoryEntries(normalized, []);
+  } catch {
+    return [];
+  }
+}
+
+export function saveRecommendationHistoryForScope(
+  userId: string | null | undefined,
+  entries: readonly RecommendationHistoryEntry[],
+): void {
+  try {
+    const bounded = mergeRecommendationHistoryEntries(entries, []);
+    getStorageAdapter().setItem(
+      getRecommendationHistoryStorageKey(userId),
+      JSON.stringify(bounded),
+    );
+  } catch {
+    // Ignore storage quota errors cleanly
+  }
+}
 
 export type SmartPlaylistRuleType =
   | 'recently-added'
@@ -220,6 +371,8 @@ function extractPersisted(state: PersonalizationState): PersistedPersonalization
 }
 
 export interface PersonalizationState extends PersistedPersonalization {
+  recommendationHistoryScope: string;
+  recommendationHistory: RecommendationHistoryEntry[];
   setRecommendationsEnabled: (enabled: boolean) => void;
   setListeningHistoryEnabled: (enabled: boolean) => void;
   setPlaybackSyncEnabled: (enabled: boolean) => void;
@@ -241,13 +394,31 @@ export interface PersonalizationState extends PersistedPersonalization {
   setDeviceSessions: (sessions: PlaybackDeviceSession[]) => void;
   removeDeviceSession: (deviceId: string) => void;
   recordDiscoveredTrack: (track: PlayableTrack) => void;
+  switchRecommendationHistoryScope: (userId?: string | null) => void;
+  recordRecommendationsDisplayed: (
+    tracks: readonly PlayableTrack[],
+    options?: { userId?: string | null; nowIso?: string; forceIncrement?: boolean },
+  ) => RecommendationHistoryEntry[];
+  markRecommendationInteraction: (
+    trackOrCanonicalId: string,
+    feedback: { played?: boolean; liked?: boolean; skipped?: boolean },
+    options?: { userId?: string | null; nowIso?: string },
+  ) => void;
+  hydrateRecommendationHistory: (
+    entries: readonly RecommendationHistoryEntry[],
+    userId?: string | null,
+  ) => void;
   hydratePersonalizationFromCloud: (partial: Partial<PersistedPersonalization>) => void;
 }
 
 const initialState = loadPersonalization();
+const initialHistoryScope = normalizeRecommendationScope(null);
+const initialRecommendationHistory = loadRecommendationHistoryForScope(initialHistoryScope);
 
-export const usePersonalizationStore = create<PersonalizationState>((set) => ({
+export const usePersonalizationStore = create<PersonalizationState>((set, get) => ({
   ...initialState,
+  recommendationHistoryScope: initialHistoryScope,
+  recommendationHistory: initialRecommendationHistory,
 
   setRecommendationsEnabled: (recommendationsEnabled) => {
     set((state) => {
@@ -474,6 +645,159 @@ export const usePersonalizationStore = create<PersonalizationState>((set) => ({
       const next = { ...state, discoveredTracks };
       persistPersonalization(extractPersisted(next));
       return { discoveredTracks };
+    });
+  },
+
+  switchRecommendationHistoryScope: (userId) => {
+    const nextScope = normalizeRecommendationScope(userId);
+    if (get().recommendationHistoryScope === nextScope) return;
+    const loaded = loadRecommendationHistoryForScope(nextScope);
+    set({
+      recommendationHistoryScope: nextScope,
+      recommendationHistory: loaded,
+    });
+  },
+
+  recordRecommendationsDisplayed: (tracks, options) => {
+    const targetScope = normalizeRecommendationScope(
+      options?.userId !== undefined ? options.userId : get().recommendationHistoryScope,
+    );
+    const nowIso = options?.nowIso ?? new Date().toISOString();
+    const nowMs = Date.parse(nowIso) || Date.now();
+    const forceIncrement = Boolean(options?.forceIncrement);
+
+    const state = get();
+    const baseEntries =
+      state.recommendationHistoryScope === targetScope
+        ? state.recommendationHistory
+        : loadRecommendationHistoryForScope(targetScope);
+
+    const byCanon = new Map<string, RecommendationHistoryEntry>();
+    for (const entry of baseEntries) {
+      byCanon.set(entry.canonicalId, entry);
+    }
+
+    const updatedEntries: RecommendationHistoryEntry[] = [];
+    const seenBatchCanon = new Set<string>();
+
+    for (const track of tracks) {
+      if (!track || !track.id || !track.title || track.providerId === 'placeholder') continue;
+      const canonicalId = resolveCanonicalTrackId(track);
+      if (seenBatchCanon.has(canonicalId)) continue;
+      seenBatchCanon.add(canonicalId);
+
+      const existing = byCanon.get(canonicalId);
+      const prevMs = existing ? Date.parse(existing.recommendedAt) || 0 : 0;
+      const shouldBumpCount =
+        !existing || forceIncrement || nowMs - prevMs >= RE_DISPLAY_COUNT_WINDOW_MS;
+
+      const nextEntry: RecommendationHistoryEntry = existing
+        ? {
+            ...existing,
+            trackId: track.id,
+            title: track.title.trim().slice(0, 300),
+            artist: (track.artist || existing.artist || '').trim().slice(0, 300),
+            genre:
+              track.genre && track.genre.toLowerCase() !== 'music'
+                ? track.genre.trim().slice(0, 120)
+                : existing.genre,
+            providerId: String(track.providerId || existing.providerId || '').slice(0, 80) || undefined,
+            recommendedAt: shouldBumpCount ? nowIso : existing.recommendedAt,
+            timesRecommended: shouldBumpCount
+              ? existing.timesRecommended + 1
+              : existing.timesRecommended,
+          }
+        : {
+            canonicalId,
+            trackId: track.id.slice(0, 300),
+            title: track.title.trim().slice(0, 300),
+            artist: (track.artist || '').trim().slice(0, 300),
+            genre:
+              track.genre && track.genre.toLowerCase() !== 'music'
+                ? track.genre.trim().slice(0, 120)
+                : undefined,
+            providerId: String(track.providerId || '').slice(0, 80) || undefined,
+            recommendedAt: nowIso,
+            timesRecommended: 1,
+            played: false,
+            liked: false,
+            skipped: false,
+          };
+
+      byCanon.set(canonicalId, nextEntry);
+      if (shouldBumpCount) {
+        updatedEntries.push(nextEntry);
+      }
+    }
+
+    if (updatedEntries.length === 0) return [];
+
+    const merged = mergeRecommendationHistoryEntries(Array.from(byCanon.values()), []);
+    saveRecommendationHistoryForScope(targetScope, merged);
+
+    if (state.recommendationHistoryScope === targetScope) {
+      set({ recommendationHistory: merged });
+    }
+    return updatedEntries;
+  },
+
+  markRecommendationInteraction: (trackOrCanonicalId, feedback, options) => {
+    const key = trackOrCanonicalId.trim();
+    if (!key) return;
+    const targetScope = normalizeRecommendationScope(
+      options?.userId !== undefined ? options.userId : get().recommendationHistoryScope,
+    );
+    const nowIso = options?.nowIso ?? new Date().toISOString();
+    const state = get();
+    const baseEntries =
+      state.recommendationHistoryScope === targetScope
+        ? state.recommendationHistory
+        : loadRecommendationHistoryForScope(targetScope);
+
+    let changed = false;
+    const nextEntries = baseEntries.map((entry) => {
+      if (entry.canonicalId !== key && entry.trackId !== key) return entry;
+      const nextPlayed = feedback.played !== undefined ? entry.played || feedback.played : entry.played;
+      const nextLiked = feedback.liked !== undefined ? feedback.liked : entry.liked;
+      const nextSkipped = feedback.skipped !== undefined ? entry.skipped || feedback.skipped : entry.skipped;
+      if (
+        nextPlayed === entry.played &&
+        nextLiked === entry.liked &&
+        nextSkipped === entry.skipped
+      ) {
+        return entry;
+      }
+      changed = true;
+      return {
+        ...entry,
+        played: nextPlayed,
+        liked: nextLiked,
+        skipped: nextSkipped,
+        lastInteractionAt: nowIso,
+      };
+    });
+
+    if (!changed) return;
+    saveRecommendationHistoryForScope(targetScope, nextEntries);
+    if (state.recommendationHistoryScope === targetScope) {
+      set({ recommendationHistory: nextEntries });
+    }
+  },
+
+  hydrateRecommendationHistory: (entries, userId) => {
+    const targetScope = normalizeRecommendationScope(
+      userId !== undefined ? userId : get().recommendationHistoryScope,
+    );
+    const state = get();
+    const existing =
+      state.recommendationHistoryScope === targetScope
+        ? state.recommendationHistory
+        : loadRecommendationHistoryForScope(targetScope);
+    const merged = mergeRecommendationHistoryEntries(entries, existing);
+    saveRecommendationHistoryForScope(targetScope, merged);
+    set({
+      recommendationHistoryScope: targetScope,
+      recommendationHistory: merged,
     });
   },
 

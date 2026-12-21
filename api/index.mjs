@@ -462,7 +462,8 @@ function toSafeMusicError(error, providerId, displayName) {
   }
   if (error instanceof Error) {
     if (error.name === "AbortError") {
-      const isTimeout = error.message.toLowerCase().includes("timeout");
+      const lowerMsg = error.message.toLowerCase();
+      const isTimeout = lowerMsg.includes("timeout") || lowerMsg.includes("timed out");
       return new MusicEngineError({
         code: isTimeout ? "TIMEOUT" : "CANCELLED",
         message: isTimeout ? `${displayName} took too long to respond.` : `${displayName} search was cancelled.`,
@@ -2368,6 +2369,9 @@ function loadServerProviderSettings() {
 
 // src/services/music/core/ProviderHealthMonitor.ts
 var MAX_SANPLE_WINDOW = 50;
+var TIMEOUT_COOLDOWN_THRESHOLD = 2;
+var BASE_TIMEOUT_COOLDOWN_MS = 6e4;
+var MAX_TIMEOUT_COOLDOWN_MS = 5 * 6e4;
 var ProviderHealthMonitor = class {
   constructor() {
     this.records = /* @__PURE__ */ new Map();
@@ -2385,6 +2389,7 @@ var ProviderHealthMonitor = class {
         failureCount: 0,
         consecutiveFailures: 0,
         rateLimitedUntil: null,
+        unavailableUntil: null,
         lastErrorCode: null,
         lastErrorMessage: null
       };
@@ -2409,6 +2414,7 @@ var ProviderHealthMonitor = class {
     rec.successCount += 1;
     rec.consecutiveFailures = 0;
     rec.rateLimitedUntil = null;
+    rec.unavailableUntil = null;
     rec.lastErrorCode = null;
     rec.lastErrorMessage = null;
   }
@@ -2424,12 +2430,24 @@ var ProviderHealthMonitor = class {
     if (options.errorCode === "RATE_LIMITED") {
       const waitSec = Math.min(Math.max(options.retryAfterSec ?? 60, 5), 3600);
       rec.rateLimitedUntil = new Date(Date.now() + waitSec * 1e3).toISOString();
+    } else if ((options.errorCode === "TIMEOUT" || options.errorCode === "NETWORK_ERROR") && rec.consecutiveFailures >= TIMEOUT_COOLDOWN_THRESHOLD) {
+      const exponent = Math.min(rec.consecutiveFailures - TIMEOUT_COOLDOWN_THRESHOLD, 3);
+      const cooldownMs = Math.min(
+        BASE_TIMEOUT_COOLDOWN_MS * 2 ** exponent,
+        MAX_TIMEOUT_COOLDOWN_MS
+      );
+      rec.unavailableUntil = new Date(Date.now() + cooldownMs).toISOString();
     }
   }
   isRateLimited(providerId) {
     const rec = this.records.get(providerId);
     if (!rec?.rateLimitedUntil) return false;
     return Date.parse(rec.rateLimitedUntil) > Date.now();
+  }
+  isTemporarilyUnavailable(providerId) {
+    const rec = this.records.get(providerId);
+    if (!rec?.unavailableUntil) return false;
+    return Date.parse(rec.unavailableUntil) > Date.now();
   }
   getSnapshot(providerId, options) {
     const rec = this.records.get(providerId);
@@ -3409,6 +3427,24 @@ var MusicEngine = class {
           isMock: info.isMock,
           errorCode: "RATE_LIMITED",
           errorMessage: `${info.displayName} is temporarily cooling down after a rate limit response.`
+        }
+      };
+    }
+    if (this.healthMonitor.isTemporarilyUnavailable(info.id)) {
+      return {
+        tracks: [],
+        albums: [],
+        artists: [],
+        status: {
+          providerId: info.id,
+          displayName: info.displayName,
+          status: "timeout",
+          durationMs: 0,
+          resultCount: 0,
+          hasMore: false,
+          isMock: info.isMock,
+          errorCode: "TIMEOUT",
+          errorMessage: `${info.displayName} is temporarily paused after repeated timeouts.`
         }
       };
     }
@@ -10484,7 +10520,7 @@ function createApiApp(options = {}) {
         });
         if (!result.fromCache) {
           const hardFailures = result.providerStatuses.filter(
-            (p) => p.status === "error" || p.status === "timeout"
+            (p) => (p.status === "error" || p.status === "timeout") && p.durationMs > 0
           );
           const hasSuccessfulProvider = result.providerStatuses.some(
             (p) => p.status === "success" || p.status === "partial"

@@ -1223,6 +1223,25 @@ export class MusicEngine {
       };
     }
 
+    if (this.healthMonitor.isTemporarilyUnavailable(info.id)) {
+      return {
+        tracks: [],
+        albums: [],
+        artists: [],
+        status: {
+          providerId: info.id,
+          displayName: info.displayName,
+          status: 'timeout',
+          durationMs: 0,
+          resultCount: 0,
+          hasMore: false,
+          isMock: info.isMock,
+          errorCode: 'TIMEOUT',
+          errorMessage: `${info.displayName} is temporarily paused after repeated timeouts.`,
+        },
+      };
+    }
+
     const { controller, cleanup } = createTimeoutController(
       params.timeoutMs,
       params.parentSignal,

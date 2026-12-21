@@ -150,6 +150,25 @@ export interface RecommendationCacheRow {
   readonly expires_at: string;
 }
 
+export interface RecommendationHistoryRow {
+  readonly id?: string;
+  readonly user_id: string;
+  readonly canonical_track_id: string;
+  readonly track_id: string;
+  readonly title: string;
+  readonly artist: string;
+  readonly genre: string | null;
+  readonly provider_id: string | null;
+  readonly recommended_at: string;
+  readonly times_recommended: number;
+  readonly played: boolean;
+  readonly liked: boolean;
+  readonly skipped: boolean;
+  readonly last_interaction_at: string | null;
+  readonly created_at?: string;
+  readonly updated_at?: string;
+}
+
 export interface UserPreferencesRow {
   readonly user_id: string;
   readonly theme: AppTheme;

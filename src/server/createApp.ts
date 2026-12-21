@@ -1293,7 +1293,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
 
         if (!result.fromCache) {
           const hardFailures = result.providerStatuses.filter(
-            (p) => p.status === 'error' || p.status === 'timeout',
+            (p) => (p.status === 'error' || p.status === 'timeout') && p.durationMs > 0,
           );
           const hasSuccessfulProvider = result.providerStatuses.some(
             (p) => p.status === 'success' || p.status === 'partial',

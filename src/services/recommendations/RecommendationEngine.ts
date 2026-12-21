@@ -10,11 +10,62 @@ import type { PlayableTrack } from '../playback/PlaybackState';
 import type { RecordedPlaybackEvent } from '../stats/ListeningStatsEngine';
 import type { AffinityScoreEntry, ListeningHistoryEntry } from '../supabase/types';
 import type { UserMusicPreferencesPayload } from '../supabase/personalizationDb';
+import type { RecommendationHistoryEntry } from '../personalization/personalizationStore';
+
+export type RecommendationBucket =
+  | 'preferences'
+  | 'similar'
+  | 'new-discovery'
+  | 'trending';
+
+export interface RecommendationMixConfig {
+  /** Share of feed grounded in established listening preferences (default 0.50). */
+  readonly preferencesRatio: number;
+  /** Share of feed from similar artists and enjoyed genres (default 0.25). */
+  readonly similarRatio: number;
+  /** Share of feed dedicated to unheard / newly discovered tracks (default 0.15). */
+  readonly newDiscoveryRatio: number;
+  /** Share of feed dedicated to trending / popular songs (default 0.10). */
+  readonly trendingRatio: number;
+  /** Base cooldown hours before a recently recommended track decays back to full eligibility. */
+  readonly cooldownHours: number;
+  /** Maximum days a skipped/ignored recommendation stays strongly demoted before full decay. */
+  readonly maxCooldownPenaltyDays: number;
+  /** Maximum consecutive songs from the same artist when alternatives exist. */
+  readonly maxConsecutiveArtist: number;
+  /** Maximum songs per artist in a single feed batch when catalog is large enough. */
+  readonly maxPerArtist: number;
+  /** Maximum consecutive songs from the same genre when alternatives exist. */
+  readonly maxConsecutiveGenre: number;
+  /** Target number of songs in the primary Your Feed batch. */
+  readonly targetFeedSize: number;
+}
+
+export const DEFAULT_RECOMMENDATION_MIX_CONFIG: RecommendationMixConfig = {
+  preferencesRatio: 0.5,
+  similarRatio: 0.25,
+  newDiscoveryRatio: 0.15,
+  trendingRatio: 0.1,
+  cooldownHours: 24,
+  maxCooldownPenaltyDays: 7,
+  maxConsecutiveArtist: 1,
+  maxPerArtist: 2,
+  maxConsecutiveGenre: 2,
+  targetFeedSize: 16,
+};
+
+export interface RecommendationMixBreakdown {
+  readonly preferences: number;
+  readonly similar: number;
+  readonly newDiscovery: number;
+  readonly trending: number;
+}
 
 export interface RecommendedTrackItem {
   readonly track: PlayableTrack;
   readonly score: number;
   readonly reason: string;
+  readonly bucket?: RecommendationBucket;
   readonly signalType:
     | 'artist-affinity'
     | 'genre-preference'
@@ -56,12 +107,16 @@ export interface RecommendationInput {
   readonly recentlyPlayedTrackIds: readonly string[];
   readonly listeningHistory: readonly ListeningHistoryEntry[];
   readonly playbackEvents?: readonly RecordedPlaybackEvent[];
+  readonly recommendationHistory?: readonly RecommendationHistoryEntry[];
   readonly persistedPreferences?: UserMusicPreferencesPayload | null;
   readonly userPlaylists: readonly Playlist[];
   readonly preferredGenres: readonly string[];
   readonly dismissedTrackIds: readonly string[];
+  readonly excludedCanonicalIds?: readonly string[];
+  readonly mixConfig?: Partial<RecommendationMixConfig>;
   readonly activeTrack?: PlayableTrack | null;
   readonly refreshSeed?: number;
+  readonly nowMs?: number;
 }
 
 export interface RecommendationBundle {
@@ -77,6 +132,7 @@ export interface RecommendationBundle {
   readonly similarAlbums: readonly RecommendedAlbumItem[];
   readonly recentlyDiscovered: readonly RecommendedTrackItem[];
   readonly trendingTracks: readonly RecommendedTrackItem[];
+  readonly mixBreakdown: RecommendationMixBreakdown;
   readonly anchorTrackTitle: string | null;
 }
 
@@ -150,6 +206,278 @@ function hashSignature(input: string): string {
     h = Math.imul(h, 16777619);
   }
   return `sig-${(h >>> 0).toString(36)}`;
+}
+
+function resolveEffectiveMixConfig(
+  override?: Partial<RecommendationMixConfig>,
+): RecommendationMixConfig {
+  const merged: RecommendationMixConfig = {
+    preferencesRatio: Math.max(0, override?.preferencesRatio ?? DEFAULT_RECOMMENDATION_MIX_CONFIG.preferencesRatio),
+    similarRatio: Math.max(0, override?.similarRatio ?? DEFAULT_RECOMMENDATION_MIX_CONFIG.similarRatio),
+    newDiscoveryRatio: Math.max(0, override?.newDiscoveryRatio ?? DEFAULT_RECOMMENDATION_MIX_CONFIG.newDiscoveryRatio),
+    trendingRatio: Math.max(0, override?.trendingRatio ?? DEFAULT_RECOMMENDATION_MIX_CONFIG.trendingRatio),
+    cooldownHours: Math.max(1, override?.cooldownHours ?? DEFAULT_RECOMMENDATION_MIX_CONFIG.cooldownHours),
+    maxCooldownPenaltyDays: Math.max(1, override?.maxCooldownPenaltyDays ?? DEFAULT_RECOMMENDATION_MIX_CONFIG.maxCooldownPenaltyDays),
+    maxConsecutiveArtist: Math.max(1, Math.round(override?.maxConsecutiveArtist ?? DEFAULT_RECOMMENDATION_MIX_CONFIG.maxConsecutiveArtist)),
+    maxPerArtist: Math.max(1, Math.round(override?.maxPerArtist ?? DEFAULT_RECOMMENDATION_MIX_CONFIG.maxPerArtist)),
+    maxConsecutiveGenre: Math.max(1, Math.round(override?.maxConsecutiveGenre ?? DEFAULT_RECOMMENDATION_MIX_CONFIG.maxConsecutiveGenre)),
+    targetFeedSize: Math.max(4, Math.min(40, Math.round(override?.targetFeedSize ?? DEFAULT_RECOMMENDATION_MIX_CONFIG.targetFeedSize))),
+  };
+  const ratioSum =
+    merged.preferencesRatio +
+    merged.similarRatio +
+    merged.newDiscoveryRatio +
+    merged.trendingRatio;
+  if (ratioSum <= 0) {
+    return DEFAULT_RECOMMENDATION_MIX_CONFIG;
+  }
+  return {
+    ...merged,
+    preferencesRatio: merged.preferencesRatio / ratioSum,
+    similarRatio: merged.similarRatio / ratioSum,
+    newDiscoveryRatio: merged.newDiscoveryRatio / ratioSum,
+    trendingRatio: merged.trendingRatio / ratioSum,
+  };
+}
+
+function normalizeTitleForDedupe(rawTitle: string | undefined | null): string {
+  const cleaned = cleanDisplayTitle(rawTitle ?? '').toLowerCase();
+  return cleaned
+    .replace(/\((official|audio|video|lyric|lyrics|visualizer|hd|hq|remastered)[^)]*\)/gi, '')
+    .replace(/\[(official|audio|video|lyric|lyrics|visualizer|hd|hq|remastered)[^\]]*\]/gi, '')
+    .replace(/[^a-z0-9\u0900-\u097f\u0b80-\u0bff]+/gi, ' ')
+    .trim();
+}
+
+function normalizeArtistForDedupe(rawArtist: string | undefined | null): string {
+  const lower = (rawArtist ?? '').trim().toLowerCase();
+  if (!lower || lower === 'unknown' || lower === 'unknown artist') return '';
+  return lower
+    .replace(/\s*-\s*topic$/i, '')
+    .replace(/\b(vevo|official|music)\b/gi, '')
+    .replace(/[^a-z0-9\u0900-\u097f\u0b80-\u0bff]+/gi, ' ')
+    .trim();
+}
+
+/**
+ * Produces a stable normalized title+artist key used alongside canonical track IDs
+ * so cross-provider copies with slightly different suffixes/metadata never duplicate.
+ */
+export function buildNormalizedTrackSignature(track: {
+  readonly title?: string | null;
+  readonly artist?: string | null;
+  readonly id?: string | null;
+}): string {
+  const title = normalizeTitleForDedupe(track.title);
+  const artist = normalizeArtistForDedupe(track.artist);
+  if (title && artist) return `ta:${title}::${artist}`;
+  if (title) return `t:${title}::${(track.id ?? '').trim().toLowerCase()}`;
+  return `id:${(track.id ?? '').trim().toLowerCase()}`;
+}
+
+function trackDedupeKeys(track: PlayableTrack): string[] {
+  const keys = [resolveCanonicalTrackId(track)];
+  const titleArtist = buildNormalizedTrackSignature(track);
+  if (titleArtist.startsWith('ta:')) {
+    keys.push(titleArtist);
+  }
+  return keys;
+}
+
+function isTrackSeen(track: PlayableTrack, seenSet: Set<string>): boolean {
+  if (seenSet.has(track.id)) return true;
+  for (const key of trackDedupeKeys(track)) {
+    if (seenSet.has(key)) return true;
+  }
+  return false;
+}
+
+function markTrackSeen(track: PlayableTrack, seenSet: Set<string>): void {
+  seenSet.add(track.id);
+  for (const key of trackDedupeKeys(track)) {
+    seenSet.add(key);
+  }
+}
+
+/**
+ * Computes a smooth, decaying cooldown penalty for a previously recommended track.
+ * Tracks are never permanently excluded; after the cooldown period the penalty reaches 0.
+ */
+export function computeRecommendationCooldownPenalty(
+  entry: RecommendationHistoryEntry | undefined,
+  nowMs: number,
+  config: RecommendationMixConfig = DEFAULT_RECOMMENDATION_MIX_CONFIG,
+): number {
+  if (!entry) return 0;
+  const recMs = Date.parse(entry.recommendedAt);
+  if (!Number.isFinite(recMs)) return 0;
+  const elapsedHours = Math.max(0, (nowMs - recMs) / 3_600_000);
+  const maxHours = Math.max(config.cooldownHours, config.maxCooldownPenaltyDays * 24);
+  const repeatFactor = Math.min(2, 1 + Math.max(0, entry.timesRecommended - 1) * 0.25);
+
+  if (entry.skipped && !entry.liked) {
+    if (elapsedHours >= maxHours) return 0;
+    const decay = 1 - elapsedHours / maxHours;
+    return Number((16 * decay * repeatFactor).toFixed(2));
+  }
+
+  if (entry.liked) {
+    const windowHours = config.cooldownHours;
+    if (elapsedHours >= windowHours) return 0;
+    const decay = 1 - elapsedHours / windowHours;
+    return Number((4 * decay).toFixed(2));
+  }
+
+  if (entry.played) {
+    const windowHours = Math.min(maxHours, config.cooldownHours * 1.5);
+    if (elapsedHours >= windowHours) return 0;
+    const decay = 1 - elapsedHours / windowHours;
+    return Number((7 * decay).toFixed(2));
+  }
+
+  // Recommended previously and ignored: moderate cooldown scaling with repeat impressions
+  const ignoredWindowHours = Math.min(maxHours, config.cooldownHours * 2);
+  if (elapsedHours >= ignoredWindowHours) return 0;
+  const decay = 1 - elapsedHours / ignoredWindowHours;
+  return Number((10 * decay * repeatFactor).toFixed(2));
+}
+
+function safeArtistDisplay(artist: string | undefined | null): string {
+  const clean = (artist ?? '').trim();
+  return clean && clean.toLowerCase() !== 'unknown artist' ? clean : '';
+}
+
+function computeBucketQuotas(
+  targetTotal: number,
+  config: RecommendationMixConfig,
+  availability: Record<RecommendationBucket, number>,
+): Record<RecommendationBucket, number> {
+  const order: RecommendationBucket[] = [
+    'preferences',
+    'similar',
+    'new-discovery',
+    'trending',
+  ];
+  const raw: Record<RecommendationBucket, number> = {
+    preferences: Math.floor(targetTotal * config.preferencesRatio),
+    similar: Math.floor(targetTotal * config.similarRatio),
+    'new-discovery': Math.floor(targetTotal * config.newDiscoveryRatio),
+    trending: Math.floor(targetTotal * config.trendingRatio),
+  };
+
+  // Distribute rounding remainder to buckets with the largest fractional parts
+  let assigned = raw.preferences + raw.similar + raw['new-discovery'] + raw.trending;
+  const remainders = order
+    .map((bucket) => {
+      const exact =
+        targetTotal *
+        (bucket === 'preferences'
+          ? config.preferencesRatio
+          : bucket === 'similar'
+            ? config.similarRatio
+            : bucket === 'new-discovery'
+              ? config.newDiscoveryRatio
+              : config.trendingRatio);
+      return { bucket, frac: exact - raw[bucket] };
+    })
+    .sort((a, b) => b.frac - a.frac);
+
+  for (let i = 0; assigned < targetTotal && i < remainders.length; i += 1) {
+    raw[remainders[i].bucket] += 1;
+    assigned += 1;
+  }
+
+  // Cap each quota at available candidates and rebalance deficit to buckets with surplus
+  const finalQuotas: Record<RecommendationBucket, number> = { ...raw };
+  let surplusNeeded = 0;
+  for (const bucket of order) {
+    const cap = Math.max(0, availability[bucket]);
+    if (finalQuotas[bucket] > cap) {
+      surplusNeeded += finalQuotas[bucket] - cap;
+      finalQuotas[bucket] = cap;
+    }
+  }
+
+  while (surplusNeeded > 0) {
+    let allocatedThisRound = false;
+    for (const bucket of order) {
+      if (surplusNeeded <= 0) break;
+      const room = availability[bucket] - finalQuotas[bucket];
+      if (room > 0) {
+        finalQuotas[bucket] += 1;
+        surplusNeeded -= 1;
+        allocatedThisRound = true;
+      }
+    }
+    if (!allocatedThisRound) break;
+  }
+
+  return finalQuotas;
+}
+
+/**
+ * Interleaves selected recommendation items to avoid consecutive repeats of the
+ * same artist or genre while preserving high-relevance leading tracks.
+ */
+function interleaveForDiversity<T extends RecommendedTrackItem>(
+  items: readonly T[],
+  config: RecommendationMixConfig,
+): T[] {
+  if (items.length <= 2) return [...items];
+
+  const remaining = [...items].sort((a, b) => b.score - a.score);
+  const result: T[] = [];
+
+  const getArtistKey = (item: RecommendedTrackItem) => normalizeArtistForDedupe(item.track.artist);
+  const getGenreKey = (item: RecommendedTrackItem) =>
+    isMeaningfulGenre(item.track.genre) ? normalizeText(item.track.genre) : '';
+
+  while (remaining.length > 0) {
+    const recentArtists = result
+      .slice(-config.maxConsecutiveArtist)
+      .map(getArtistKey)
+      .filter(Boolean);
+    const recentGenres = result
+      .slice(-config.maxConsecutiveGenre)
+      .map(getGenreKey)
+      .filter(Boolean);
+
+    const lastArtistBlocked =
+      recentArtists.length === config.maxConsecutiveArtist &&
+      recentArtists.every((a) => a === recentArtists[0])
+        ? recentArtists[0]
+        : null;
+    const lastGenreBlocked =
+      recentGenres.length === config.maxConsecutiveGenre &&
+      recentGenres.every((g) => g === recentGenres[0])
+        ? recentGenres[0]
+        : null;
+
+    // 1. Prefer highest-scoring item violating neither consecutive artist nor consecutive genre
+    let chosenIdx = remaining.findIndex((candidate) => {
+      const a = getArtistKey(candidate);
+      const g = getGenreKey(candidate);
+      if (lastArtistBlocked && a && a === lastArtistBlocked) return false;
+      if (lastGenreBlocked && g && g === lastGenreBlocked) return false;
+      return true;
+    });
+
+    // 2. Relax genre constraint before relaxing artist constraint
+    if (chosenIdx === -1) {
+      chosenIdx = remaining.findIndex((candidate) => {
+        const a = getArtistKey(candidate);
+        return !(lastArtistBlocked && a && a === lastArtistBlocked);
+      });
+    }
+
+    // 3. Fallback to highest remaining item
+    if (chosenIdx === -1) chosenIdx = 0;
+
+    const [chosen] = remaining.splice(chosenIdx, 1);
+    result.push(chosen);
+  }
+
+  return result;
 }
 
 /**
@@ -256,6 +584,7 @@ export function extractRecentlyPlayedTracks(
 export function computeUserMusicPreferences(input: {
   readonly listeningHistory: readonly ListeningHistoryEntry[];
   readonly playbackEvents?: readonly RecordedPlaybackEvent[];
+  readonly recommendationHistory?: readonly RecommendationHistoryEntry[];
   readonly catalogTracks: readonly PlayableTrack[];
   readonly favoriteTrackIds: readonly string[];
   readonly followedArtistIds?: readonly string[];
@@ -419,6 +748,23 @@ export function computeUserMusicPreferences(input: {
     bumpGenre(genre, 4, 0);
   }
 
+  // Incorporate feedback recorded on previously recommended / discovered songs
+  for (const rec of (input.recommendationHistory ?? []).slice(0, 150)) {
+    if (rec.liked) {
+      bumpArtist(rec.artist, 3.5, 0);
+      bumpGenre(rec.genre, 2.5, 0);
+    } else if (rec.played) {
+      bumpArtist(rec.artist, 1.5, 0);
+      bumpGenre(rec.genre, 1.0, 0);
+    }
+    if (rec.skipped && !rec.liked) {
+      skipCountsMap.set(rec.canonicalId, Math.max(1, (skipCountsMap.get(rec.canonicalId) ?? 0) + 1));
+      skipCountsMap.set(rec.trackId, Math.max(1, (skipCountsMap.get(rec.trackId) ?? 0) + 1));
+      const artistKey = normalizeText(rec.artist);
+      if (artistKey) artistSkipCounts.set(artistKey, (artistSkipCounts.get(artistKey) ?? 0) + 1);
+    }
+  }
+
   const topArtists: AffinityScoreEntry[] = Array.from(artistScores.entries())
     .map(([key, value]) => {
       const skips = artistSkipCounts.get(key) ?? 0;
@@ -527,11 +873,14 @@ export function buildRecommendations(input: RecommendationInput): Recommendation
       similarAlbums: [],
       recentlyDiscovered: [],
       trendingTracks: [],
+      mixBreakdown: { preferences: 0, similar: 0, newDiscovery: 0, trending: 0 },
       anchorTrackTitle: null,
     };
   }
 
   const seed = input.refreshSeed ?? 0;
+  const nowMs = input.nowMs ?? Date.now();
+  const mixConfig = resolveEffectiveMixConfig(input.mixConfig);
 
   // Build lookup by raw track ID AND canonical ID so multi-provider tracks unify cleanly
   const rawTrackMap = new Map<string, PlayableTrack>();
@@ -544,13 +893,22 @@ export function buildRecommendations(input: RecommendationInput): Recommendation
     }
   }
 
-  const combinedUniqueTracks = deduplicateTrackCollection([
+  // Deduplicate by both canonical identity AND normalized title+artist across providers
+  const rawDeduped = deduplicateTrackCollection([
     ...input.catalogTracks,
     ...input.discoveredTracks,
   ]).map((track) => ({
     ...track,
     canonicalId: resolveCanonicalTrackId(track),
   }));
+
+  const combinedUniqueTracks: PlayableTrack[] = [];
+  const seenCombinedKeys = new Set<string>();
+  for (const track of rawDeduped) {
+    if (isTrackSeen(track, seenCombinedKeys)) continue;
+    markTrackSeen(track, seenCombinedKeys);
+    combinedUniqueTracks.push(track);
+  }
 
   const canonicalKeyForTrackId = (trackId: string): string => {
     const matched = rawTrackMap.get(trackId);
@@ -609,10 +967,11 @@ export function buildRecommendations(input: RecommendationInput): Recommendation
 
   const allTracks = combinedUniqueTracks.filter((t) => !isDismissed(t));
 
-  // Build transparent aggregated preference profile (including skips & replays)
+  // Build transparent aggregated preference profile (including skips, replays & recommendation feedback)
   const preferences = computeUserMusicPreferences({
     listeningHistory: input.listeningHistory,
     playbackEvents: input.playbackEvents,
+    recommendationHistory: input.recommendationHistory,
     catalogTracks: [...input.catalogTracks, ...input.discoveredTracks],
     favoriteTrackIds: input.favoriteTrackIds,
     followedArtistIds: input.followedArtistIds,
@@ -621,6 +980,35 @@ export function buildRecommendations(input: RecommendationInput): Recommendation
     preferredGenres: input.preferredGenres,
     persistedPreferences: input.persistedPreferences,
   });
+
+  // Lookup map for smart recommendation history (cooldown decay & feedback evaluation)
+  const recHistoryByCanon = new Map<string, RecommendationHistoryEntry>();
+  const recHistoryByTitleArtist = new Map<string, RecommendationHistoryEntry>();
+  for (const entry of input.recommendationHistory ?? []) {
+    if (!recHistoryByCanon.has(entry.canonicalId)) {
+      recHistoryByCanon.set(entry.canonicalId, entry);
+    }
+    const taKey = buildNormalizedTrackSignature(entry);
+    if (taKey.startsWith('ta:') && !recHistoryByTitleArtist.has(taKey)) {
+      recHistoryByTitleArtist.set(taKey, entry);
+    }
+  }
+  const lookupRecHistory = (track: PlayableTrack): RecommendationHistoryEntry | undefined => {
+    const canon = resolveCanonicalTrackId(track);
+    return (
+      recHistoryByCanon.get(canon) ??
+      recHistoryByTitleArtist.get(buildNormalizedTrackSignature(track))
+    );
+  };
+
+  // Excluded IDs from current displayed batch during manual refresh
+  const excludedBatchKeys = new Set<string>();
+  for (const rawId of input.excludedCanonicalIds ?? []) {
+    if (!rawId) continue;
+    excludedBatchKeys.add(rawId);
+    const matched = rawTrackMap.get(rawId);
+    if (matched) markTrackSeen(matched, excludedBatchKeys);
+  }
 
   // Track-level listen counts and skip counts
   const trackListenCount = new Map<string, number>();
@@ -783,44 +1171,84 @@ export function buildRecommendations(input: RecommendationInput): Recommendation
   const isPersonalized = preferences.hasSufficientHistory;
   const isDiscoveryFallback = !isPersonalized;
 
-  // Score candidate tracks using the 5-tier weighted ranking:
-  // (1) frequent artists -> (2) enjoyed genres -> (3) similar to replayed/liked
-  // -> (4) related/new artists -> (5) discovery outside usual tastes
-  const scoredCandidates: RecommendedTrackItem[] = allTracks
+  // Reserve explicit discovered tracks for Recently Discovered when catalog has ample headroom
+  const discoveredUniqueRaw = deduplicateTrackCollection(input.discoveredTracks)
+    .map((track) => ({ ...track, canonicalId: resolveCanonicalTrackId(track) }))
+    .filter((t) => !isDismissed(t));
+
+  const discoveredUnique: PlayableTrack[] = [];
+  const seenDiscoveredKeys = new Set<string>();
+  for (const track of discoveredUniqueRaw) {
+    if (isTrackSeen(track, seenDiscoveredKeys)) continue;
+    markTrackSeen(track, seenDiscoveredKeys);
+    discoveredUnique.push(track);
+  }
+
+  // Score candidate tracks and classify them into the 4 discovery-balanced buckets:
+  // preferences (50%), similar (25%), new-discovery (15%), trending (10%)
+  const discoveredIdSet = new Set(discoveredUnique.map((t) => resolveCanonicalTrackId(t)));
+  const shouldReserveDiscovered =
+    discoveredUnique.length > 0 &&
+    allTracks.length - discoveredUnique.length >= Math.min(8, mixConfig.targetFeedSize);
+
+  const scoredCandidates: Array<RecommendedTrackItem & { readonly bucket: RecommendationBucket; readonly cooldownPenalty: number; readonly isExcludedRefresh: boolean }> = allTracks
     .filter((track) => !isFavorite(track))
     .map((track) => {
       const canonId = resolveCanonicalTrackId(track);
-      const artistKey = normalizeText(track.artist);
+      const artistDisplay = safeArtistDisplay(track.artist);
+      const artistKey = normalizeText(artistDisplay);
       const genreKey = normalizeText(track.genre);
-      const artistMatch = artistAffinity.get(artistKey);
-      const genreMatch = genreAffinity.get(genreKey);
-      const playlistName = playlistArtistMap.get(artistKey);
+      const hasGenre = isMeaningfulGenre(track.genre);
+      const artistMatch = artistKey ? artistAffinity.get(artistKey) : undefined;
+      const genreMatch = hasGenre ? genreAffinity.get(genreKey) : undefined;
+      const playlistName = artistKey ? playlistArtistMap.get(artistKey) : undefined;
       const skipCount =
         (preferences.skipCounts[canonId] ?? 0) +
         (preferences.skipCounts[track.id] ?? 0);
       const listenCount = trackListenCount.get(canonId) ?? 0;
+      const recEntry = lookupRecHistory(track);
+      const cooldownPenalty = computeRecommendationCooldownPenalty(recEntry, nowMs, mixConfig);
+      const isExcludedRefresh = isTrackSeen(track, excludedBatchKeys);
+      const isDiscovered = discoveredIdSet.has(canonId);
 
       let score = 0;
-      let reason = isMeaningfulGenre(track.genre)
+      let reason = hasGenre
         ? `Popular ${track.genre} discovery`
         : 'Popular pick right now';
       let signalType: RecommendedTrackItem['signalType'] = isDiscoveryFallback
         ? 'discovery'
         : 'trending';
+      let bucket: RecommendationBucket = 'trending';
 
       if (isDiscoveryFallback) {
-        // New user experience: prioritize popular live tracks & preferred genre hints
+        // New user experience: balance popular live tracks, genre hints, and unheard discovery
         score += Math.min(8, Math.log10(Math.max(10, track.plays)) * 1.4);
         if (genreMatch) {
           score += genreMatch.weight * 0.9;
           reason = `Popular ${track.genre} pick to start your feed`;
           signalType = 'genre-preference';
+          bucket = 'similar';
+        } else if (isDiscovered) {
+          score += 2.5;
+          reason = hasGenre ? `Fresh ${track.genre} discovery` : 'Newly added discovery';
+          signalType = 'discovery';
+          bucket = 'new-discovery';
+        } else {
+          bucket = track.plays >= 1000 ? 'trending' : 'new-discovery';
         }
         if (skipCount > 0) {
           score -= skipCount * 4.5;
         }
+        if (recEntry?.liked) score += 2.5;
       } else {
-        // Tier 1: Saved album & frequent artists
+        const hasEstablishedPref =
+          savedAlbumSet.has(track.albumId) ||
+          Boolean(artistMatch && artistMatch.weight > 0) ||
+          Boolean(playlistName);
+        const hasSimilarMatch =
+          !hasEstablishedPref && (Boolean(genreMatch) || replayedGenres.has(genreKey));
+
+        // Tier 1: Saved album & frequent artists (preferences bucket)
         if (savedAlbumSet.has(track.albumId)) {
           score += 9;
           reason = `From your saved album "${track.album}"`;
@@ -839,7 +1267,7 @@ export function buildRecommendations(input: RecommendationInput): Recommendation
           signalType = 'playlist-context';
         }
 
-        // Tier 2: Enjoyed genres
+        // Tier 2: Enjoyed genres (similar bucket when artist isn't already established)
         if (genreMatch) {
           score += genreMatch.weight * 1.15;
           if (!artistMatch?.weight && !savedAlbumSet.has(track.albumId)) {
@@ -849,11 +1277,7 @@ export function buildRecommendations(input: RecommendationInput): Recommendation
         }
 
         // Tier 3: Similar feel to repeatedly played or liked tracks
-        if (
-          !artistMatch?.weight &&
-          replayedGenres.has(genreKey) &&
-          isMeaningfulGenre(track.genre)
-        ) {
+        if (!artistMatch?.weight && replayedGenres.has(genreKey) && hasGenre) {
           score += 3.5;
           reason = `Matches the ${track.genre} vibe you replay`;
           signalType = 'similar-listening';
@@ -871,13 +1295,33 @@ export function buildRecommendations(input: RecommendationInput): Recommendation
         score += popularityBoost;
         if (!artistMatch?.weight && !genreMatch && !playlistName) {
           signalType = 'discovery';
-          reason = isMeaningfulGenre(track.genre)
+          reason = hasGenre
             ? `Fresh ${track.genre} discovery`
             : 'Trending pick outside your usual rotation';
         }
 
+        // Classify bucket clearly for 50 / 25 / 15 / 10 balanced mix
+        if (hasEstablishedPref) {
+          bucket = 'preferences';
+        } else if (hasSimilarMatch) {
+          bucket = 'similar';
+        } else if (track.plays >= 50_000 && !isDiscovered) {
+          bucket = 'trending';
+        } else if (listenCount === 0 && !playlistCanonicalSet.has(canonId)) {
+          bucket = 'new-discovery';
+        } else {
+          bucket = 'trending';
+        }
+
         // Novelty boost for tracks not already in user playlists
         if (!playlistCanonicalSet.has(canonId)) score += 1.2;
+
+        // Evaluate newly discovered songs by actual listening feedback
+        if (recEntry?.liked) {
+          score += 3.0;
+        } else if (recEntry?.played && !recEntry.skipped) {
+          score += 1.2;
+        }
 
         // Avoid recommending tracks heavily skipped by the user
         if (skipCount > 0) {
@@ -893,7 +1337,12 @@ export function buildRecommendations(input: RecommendationInput): Recommendation
         }
       }
 
-      // Deterministic refresh rotation tie-breaker
+      // Smart recommendation history cooldown decay (soft demotion, never permanent ban)
+      if (cooldownPenalty > 0) {
+        score -= cooldownPenalty;
+      }
+
+      // Refresh rotation tie-breaker so repeated refreshes stay lively
       if (seed > 0) {
         score += deterministicNoise(canonId, seed) * 3.8;
       }
@@ -902,42 +1351,132 @@ export function buildRecommendations(input: RecommendationInput): Recommendation
         track,
         score: Number(score.toFixed(2)),
         reason,
+        bucket,
         signalType,
+        cooldownPenalty,
+        isExcludedRefresh,
       };
     })
     .sort((a, b) => b.score - a.score);
 
-  // Assemble deduplicated `yourFeed` avoiding excessive overlap with Recently Played
-  const yourFeed: RecommendedTrackItem[] = [];
-  const usedFeedCanonical = new Set<string>();
+  // Assemble deduplicated `yourFeed` using balanced 50/25/15/10 buckets + diversity interleaving
+  const usedFeedKeys = new Set<string>();
   const artistFeedCounts = new Map<string, number>();
 
-  // First pass: strictly exclude tracks already shown in Recently Played, cap 3 per artist for variety
-  for (const item of scoredCandidates) {
+  const eligiblePrimary = scoredCandidates.filter((item) => {
     const canon = resolveCanonicalTrackId(item.track);
-    if (usedFeedCanonical.has(canon)) continue;
-    if (isPersonalized && recentCanonicalSet.has(canon)) continue;
-    const artistKey = normalizeText(item.track.artist);
-    const artistCount = artistFeedCounts.get(artistKey) ?? 0;
-    if (artistCount >= 3 && scoredCandidates.length > 16) continue;
-    usedFeedCanonical.add(canon);
-    artistFeedCounts.set(artistKey, artistCount + 1);
-    yourFeed.push(item);
-    if (yourFeed.length >= 16) break;
-  }
+    if (isPersonalized && recentCanonicalSet.has(canon)) return false;
+    if (item.isExcludedRefresh) return false;
+    if (shouldReserveDiscovered && discoveredIdSet.has(canon)) return false;
+    return true;
+  });
 
-  // Second pass: if catalog is small, gently fill remaining slots while keeping zero duplicates
-  if (yourFeed.length < 6) {
-    for (const item of scoredCandidates) {
-      const canon = resolveCanonicalTrackId(item.track);
-      if (usedFeedCanonical.has(canon)) continue;
-      usedFeedCanonical.add(canon);
-      yourFeed.push(item);
-      if (yourFeed.length >= 12) break;
+  const bucketPools: Record<RecommendationBucket, typeof scoredCandidates> = {
+    preferences: eligiblePrimary.filter((i) => i.bucket === 'preferences'),
+    similar: eligiblePrimary.filter((i) => i.bucket === 'similar'),
+    'new-discovery': eligiblePrimary.filter((i) => i.bucket === 'new-discovery'),
+    trending: eligiblePrimary.filter((i) => i.bucket === 'trending'),
+  };
+
+  const targetCount = Math.min(
+    mixConfig.targetFeedSize,
+    Math.max(eligiblePrimary.length, 0),
+  );
+
+  const selectedFromBuckets: typeof scoredCandidates = [];
+  const mixBreakdownCounts: Record<RecommendationBucket, number> = {
+    preferences: 0,
+    similar: 0,
+    'new-discovery': 0,
+    trending: 0,
+  };
+
+  const canTakeArtist = (artist: string | undefined | null, enforceCap: boolean): boolean => {
+    if (!enforceCap || scoredCandidates.length <= mixConfig.targetFeedSize) return true;
+    const key = normalizeArtistForDedupe(artist);
+    if (!key) return true;
+    return (artistFeedCounts.get(key) ?? 0) < mixConfig.maxPerArtist;
+  };
+
+  const takeItem = (item: (typeof scoredCandidates)[number]): boolean => {
+    if (isTrackSeen(item.track, usedFeedKeys)) return false;
+    markTrackSeen(item.track, usedFeedKeys);
+    const key = normalizeArtistForDedupe(item.track.artist);
+    if (key) {
+      artistFeedCounts.set(key, (artistFeedCounts.get(key) ?? 0) + 1);
+    }
+    selectedFromBuckets.push(item);
+    mixBreakdownCounts[item.bucket] += 1;
+    return true;
+  };
+
+  if (isDiscoveryFallback) {
+    // For brand-new users, take top-scoring eligible picks cleanly (preserving highest popularity first)
+    for (const item of eligiblePrimary) {
+      if (!canTakeArtist(item.track.artist, true)) continue;
+      takeItem(item);
+      if (selectedFromBuckets.length >= mixConfig.targetFeedSize) break;
+    }
+  } else {
+    const quotas = computeBucketQuotas(targetCount, mixConfig, {
+      preferences: bucketPools.preferences.length,
+      similar: bucketPools.similar.length,
+      'new-discovery': bucketPools['new-discovery'].length,
+      trending: bucketPools.trending.length,
+    });
+
+    const bucketOrder: RecommendationBucket[] = [
+      'preferences',
+      'similar',
+      'new-discovery',
+      'trending',
+    ];
+
+    // Fill each bucket up to its quota honoring artist variety cap
+    for (const bucket of bucketOrder) {
+      const target = quotas[bucket];
+      for (const item of bucketPools[bucket]) {
+        if (mixBreakdownCounts[bucket] >= target) break;
+        if (!canTakeArtist(item.track.artist, true)) continue;
+        takeItem(item);
+      }
+    }
+
+    // Rebalance any remaining unfilled slots across all eligible candidates
+    if (selectedFromBuckets.length < mixConfig.targetFeedSize) {
+      for (const item of eligiblePrimary) {
+        if (selectedFromBuckets.length >= mixConfig.targetFeedSize) break;
+        if (!canTakeArtist(item.track.artist, false)) continue;
+        takeItem(item);
+      }
     }
   }
 
-  // Also ensure discovery diversity: if personalized feed has >= 10 items, reserve final slot(s) for fresh discovery
+  // Graceful fallback: if refresh exclusion or Recently Played filtering left feed sparse,
+  // backfill with remaining unique candidates (excluding recent/dismissed only when possible)
+  const minHealthyFeedSize = Math.min(6, scoredCandidates.length);
+  if (selectedFromBuckets.length < minHealthyFeedSize) {
+    for (const item of scoredCandidates) {
+      if (selectedFromBuckets.length >= Math.min(12, scoredCandidates.length)) break;
+      const canon = resolveCanonicalTrackId(item.track);
+      if (isPersonalized && recentCanonicalSet.has(canon)) continue;
+      if (shouldReserveDiscovered && discoveredIdSet.has(canon)) continue;
+      takeItem(item);
+    }
+  }
+  if (selectedFromBuckets.length < minHealthyFeedSize) {
+    for (const item of scoredCandidates) {
+      if (selectedFromBuckets.length >= Math.min(12, scoredCandidates.length)) break;
+      takeItem(item);
+    }
+  }
+
+  // Interleave artists/genres so consecutive recommendations stay varied
+  const interleavedFeed = interleaveForDiversity(selectedFromBuckets, mixConfig);
+  const yourFeed: RecommendedTrackItem[] = interleavedFeed.map(
+    ({ cooldownPenalty: _cp, isExcludedRefresh: _ex, ...rest }) => rest,
+  );
+
   const recommendedForYou = yourFeed.slice(0, 8);
 
   // Discover New Artists (exclude already-followed artists)
@@ -990,7 +1529,34 @@ export function buildRecommendations(input: RecommendationInput): Recommendation
     : undefined;
   const relatedArtistIds = new Set(anchorArtistObj?.relatedArtistIds ?? []);
 
-  const similarTracks: RecommendedTrackItem[] = anchorTrack
+  // Track used keys across feed sections to prevent cross-section duplicates
+  const usedAcrossSections = new Set<string>();
+  for (const item of yourFeed) markTrackSeen(item.track, usedAcrossSections);
+  for (const recentId of recentCanonicalList.slice(0, 12)) {
+    usedAcrossSections.add(recentId);
+    const matched = rawTrackMap.get(recentId);
+    if (matched) markTrackSeen(matched, usedAcrossSections);
+  }
+
+  let recentlyDiscovered: RecommendedTrackItem[] = [];
+  if (discoveredUnique.length > 0) {
+    const discoveredPrimary = discoveredUnique.filter((t) => !isTrackSeen(t, usedAcrossSections));
+    const discoveredOrdered =
+      discoveredPrimary.length > 0 ? discoveredPrimary : discoveredUnique;
+    recentlyDiscovered = discoveredOrdered.slice(0, 6).map((track) => {
+      markTrackSeen(track, usedAcrossSections);
+      return {
+        track,
+        score: 10,
+        reason: 'Recently discovered',
+        bucket: 'new-discovery' as const,
+        signalType: 'similar-listening' as const,
+      };
+    });
+  }
+
+  // Similar Tracks: prefer tracks not already shown in Your Feed / Recently Played / Discovered
+  const similarCandidates = anchorTrack
     ? allTracks
         .filter(
           (t) =>
@@ -1010,7 +1576,11 @@ export function buildRecommendations(input: RecommendationInput): Recommendation
           if (relatedArtistIds.has(track.artistId)) {
             score += 7;
             reason = `Related artist to ${anchorTrack.artist}`;
-          } else if (normalizeText(track.artist) === normalizeText(anchorTrack.artist)) {
+          } else if (
+            normalizeArtistForDedupe(track.artist) &&
+            normalizeArtistForDedupe(track.artist) ===
+              normalizeArtistForDedupe(anchorTrack.artist)
+          ) {
             score += 5;
             reason = `More by ${anchorTrack.artist}`;
           }
@@ -1021,6 +1591,12 @@ export function buildRecommendations(input: RecommendationInput): Recommendation
             (preferences.skipCounts[resolveCanonicalTrackId(track)] ?? 0) +
             (preferences.skipCounts[track.id] ?? 0);
           if (skipCount > 0) score -= skipCount * 4;
+          const cooldown = computeRecommendationCooldownPenalty(
+            lookupRecHistory(track),
+            nowMs,
+            mixConfig,
+          );
+          if (cooldown > 0) score -= cooldown * 0.4;
           if (seed > 0) {
             score += deterministicNoise(resolveCanonicalTrackId(track), seed + 13) * 2;
           }
@@ -1028,13 +1604,45 @@ export function buildRecommendations(input: RecommendationInput): Recommendation
             track,
             score: Number(score.toFixed(2)),
             reason,
+            bucket: 'similar' as const,
             signalType: 'similar-listening' as const,
           };
         })
         .filter((item) => item.score >= 5)
         .sort((a, b) => b.score - a.score)
-        .slice(0, 6)
     : [];
+
+  const similarFresh = similarCandidates.filter(
+    (item) => !isTrackSeen(item.track, usedAcrossSections),
+  );
+  const similarTracks: RecommendedTrackItem[] = (
+    similarFresh.length > 0 || allTracks.length > yourFeed.length
+      ? similarFresh
+      : similarCandidates
+  ).slice(0, 6);
+  for (const item of similarTracks) markTrackSeen(item.track, usedAcrossSections);
+
+  // Fallback Recently Discovered from newest unused catalog tracks when discoveredTracks is empty
+  if (recentlyDiscovered.length === 0) {
+    const newestPool = [...allTracks].sort((a, b) => b.addedAt.localeCompare(a.addedAt));
+    const newestFresh = newestPool.filter((t) => !isTrackSeen(t, usedAcrossSections));
+    const newestOrdered =
+      newestFresh.length > 0 || allTracks.length > yourFeed.length
+        ? newestFresh
+        : newestPool;
+    recentlyDiscovered = newestOrdered.slice(0, 6).map((track) => {
+      markTrackSeen(track, usedAcrossSections);
+      return {
+        track,
+        score: 5,
+        reason: isMeaningfulGenre(track.genre)
+          ? `Fresh ${track.genre} addition (${track.releaseYear})`
+          : `Fresh addition (${track.releaseYear})`,
+        bucket: 'new-discovery' as const,
+        signalType: 'trending' as const,
+      };
+    });
+  }
 
   const similarAlbums: RecommendedAlbumItem[] = input.catalogAlbums
     .filter((album) => !savedAlbumSet.has(album.id))
@@ -1042,9 +1650,15 @@ export function buildRecommendations(input: RecommendationInput): Recommendation
       const genreMatch = genreAffinity.get(normalizeText(album.genre));
       const artistMatch = artistAffinity.get(normalizeText(album.artist));
       let score = album.isNewRelease ? 3 : 1;
-      let reason = `Highlighted ${album.genre} release`;
+      let reason = isMeaningfulGenre(album.genre)
+        ? `Highlighted ${album.genre} release`
+        : 'Highlighted release';
 
-      if (anchorTrack && normalizeText(album.genre) === normalizeText(anchorTrack.genre)) {
+      if (
+        anchorTrack &&
+        isMeaningfulGenre(album.genre) &&
+        normalizeText(album.genre) === normalizeText(anchorTrack.genre)
+      ) {
         score += 6;
         reason = `Similar ${album.genre} album to "${anchorTrack.album}"`;
       } else if (artistMatch && artistMatch.weight > 0) {
@@ -1064,42 +1678,23 @@ export function buildRecommendations(input: RecommendationInput): Recommendation
     .sort((a, b) => b.score - a.score)
     .slice(0, 4);
 
-  // Recently Discovered: canonical deduplicated discovered tracks first, then newest catalog tracks
-  const discoveredUnique = deduplicateTrackCollection(input.discoveredTracks)
-    .map((track) => ({ ...track, canonicalId: resolveCanonicalTrackId(track) }))
-    .filter((t) => !isDismissed(t));
-
-  const discoveredReal: RecommendedTrackItem[] = discoveredUnique
-    .slice(0, 6)
-    .map((track) => ({
-      track,
-      score: 10,
-      reason: 'Recently discovered',
-      signalType: 'similar-listening',
-    }));
-
-  const recentlyDiscovered: RecommendedTrackItem[] =
-    discoveredReal.length > 0
-      ? discoveredReal
-      : [...allTracks]
-          .sort((a, b) => b.addedAt.localeCompare(a.addedAt))
-          .slice(0, 6)
-          .map((track) => ({
-            track,
-            score: 5,
-            reason: `Fresh ${track.genre} addition (${track.releaseYear})`,
-            signalType: 'trending',
-          }));
-
-  // Trending & Popular
-  const trendingTracks: RecommendedTrackItem[] = [...allTracks]
-    .sort((a, b) => b.plays - a.plays)
+  // Trending & Popular: prefer tracks not already displayed across earlier sections
+  const trendingSorted = [...allTracks].sort((a, b) => b.plays - a.plays);
+  const trendingFresh = trendingSorted.filter(
+    (track) => !isTrackSeen(track, usedAcrossSections),
+  );
+  const trendingTracks: RecommendedTrackItem[] = (
+    trendingFresh.length > 0 ? trendingFresh : trendingSorted
+  )
     .slice(0, 6)
     .map((track) => ({
       track,
       score: track.plays,
-      reason: `Popular ${track.genre} track`,
-      signalType: 'trending',
+      reason: isMeaningfulGenre(track.genre)
+        ? `Popular ${track.genre} track`
+        : 'Popular track right now',
+      bucket: 'trending' as const,
+      signalType: 'trending' as const,
     }));
 
   return {
@@ -1115,6 +1710,12 @@ export function buildRecommendations(input: RecommendationInput): Recommendation
     similarAlbums,
     recentlyDiscovered,
     trendingTracks,
+    mixBreakdown: {
+      preferences: mixBreakdownCounts.preferences,
+      similar: mixBreakdownCounts.similar,
+      newDiscovery: mixBreakdownCounts['new-discovery'],
+      trending: mixBreakdownCounts.trending,
+    },
     anchorTrackTitle: anchorTrack?.title ?? null,
   };
 }
