@@ -10,7 +10,28 @@ import {
   validateSafePlaylistArtworkUrl,
 } from './database';
 import { normalizeSupabaseError, SupabaseServiceError } from './errors';
-import type { ImportedPlaylistTrackRow, PlaylistRow } from './types';
+import type {
+  ConnectedMusicAccountRow,
+  ImportedPlaylistTrackRow,
+  PlaylistRow,
+  ProviderImportHistoryRow,
+} from './types';
+
+function sanitizeHttpsUrl(value: string | null | undefined): string | null {
+  if (!value || typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed.startsWith('https://')) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' ? parsed.toString().slice(0, 2048) : null;
+  } catch {
+    return null;
+  }
+}
+
+function isMissingRelationOrColumnError(code: string | undefined): boolean {
+  return code === '42P01' || code === '42703' || code === 'PGRST205';
+}
 
 function requireClient() {
   const client = getSupabaseClient();
@@ -73,6 +94,14 @@ export async function saveImportedPlaylistToCloud(params: {
   importStatus: PlaylistImportState;
   matchedTrackIds: readonly string[];
   importedTracks: readonly ImportedTrackRecord[];
+  matchStats?: {
+    totalTracks: number;
+    matchedCount: number;
+    needsReviewCount: number;
+    unmatchedCount: number;
+    duplicateCount: number;
+    unavailableCount: number;
+  };
 }): Promise<{ playlist: PlaylistRow; created: boolean }> {
   const client = requireClient();
   const safeName = params.name.trim().slice(0, 120) || 'Imported Playlist';
@@ -205,6 +234,49 @@ export async function saveImportedPlaylistToCloud(params: {
     }
   }
 
+  // Upsert summary record into public.imported_playlists (gracefully ignore if migration not yet run)
+  const stats = params.matchStats ?? {
+    totalTracks: params.importedTracks.length,
+    matchedCount: params.importedTracks.filter((t) => t.matchStatus === 'matched').length,
+    needsReviewCount: params.importedTracks.filter((t) => t.matchStatus === 'needs_review').length,
+    unmatchedCount: params.importedTracks.filter((t) => t.matchStatus === 'unmatched').length,
+    duplicateCount: params.importedTracks.filter((t) => t.matchStatus === 'duplicate').length,
+    unavailableCount: 0,
+  };
+  const safeSourceUrl = sanitizeHttpsUrl(params.sourceUrl);
+  const { error: metaError } = await client
+    .from('imported_playlists')
+    .upsert(
+      {
+        user_id: params.userId,
+        playlist_id: playlistRow.id,
+        source: params.source,
+        source_playlist_id: params.sourcePlaylistId,
+        source_name: safeName,
+        source_description: safeDescription || null,
+        source_artwork_url: safeArtwork,
+        source_owner_name: params.sourceOwnerName ? params.sourceOwnerName.slice(0, 200) : null,
+        source_url: safeSourceUrl,
+        track_count: Math.max(0, Math.floor(stats.totalTracks)),
+        matched_count: Math.max(0, Math.floor(stats.matchedCount)),
+        needs_review_count: Math.max(0, Math.floor(stats.needsReviewCount)),
+        unmatched_count: Math.max(0, Math.floor(stats.unmatchedCount)),
+        duplicate_count: Math.max(0, Math.floor(stats.duplicateCount)),
+        unavailable_count: Math.max(0, Math.floor(stats.unavailableCount)),
+        import_status:
+          params.importStatus === 'in_progress'
+            ? 'in_progress'
+            : stats.unmatchedCount > 0 || stats.needsReviewCount > 0
+              ? 'partial'
+              : 'completed',
+        last_synced_at: params.importedAt,
+      },
+      { onConflict: 'user_id,source,source_playlist_id' },
+    );
+  if (metaError && !isMissingRelationOrColumnError(metaError.code)) {
+    throw normalizeSupabaseError(metaError, 'Unable to update imported playlist summary.');
+  }
+
   return { playlist: playlistRow, created };
 }
 
@@ -272,3 +344,165 @@ export async function updateImportedTrackMatchInCloud(params: {
     });
   }
 }
+
+/**
+ * Upserts non-secret metadata for a connected Spotify/YouTube account.
+ * Tokens are NEVER stored in this table.
+ */
+export async function upsertConnectedMusicAccount(params: {
+  userId: string;
+  provider: ImportSourceProvider;
+  providerAccountId: string;
+  displayName: string;
+  handle?: string | null;
+  avatarUrl?: string | null;
+  accountTier?: string | null;
+  grantedScopes?: readonly string[];
+  status?: 'connected' | 'expired' | 'revoked' | 'disconnected';
+  lastSyncedAt?: string | null;
+}): Promise<ConnectedMusicAccountRow | null> {
+  const client = requireClient();
+  const { data, error } = await client
+    .from('connected_music_accounts')
+    .upsert(
+      {
+        user_id: params.userId,
+        provider: params.provider,
+        provider_account_id: params.providerAccountId.trim().slice(0, 180) || params.provider,
+        display_name: params.displayName.trim().slice(0, 200) || `${params.provider} account`,
+        handle: params.handle ? params.handle.trim().slice(0, 120) : null,
+        avatar_url: sanitizeHttpsUrl(params.avatarUrl),
+        account_tier: params.accountTier ? params.accountTier.trim().slice(0, 64) : null,
+        granted_scopes: (params.grantedScopes ?? []).slice(0, 20),
+        status: params.status ?? 'connected',
+        connected_at: new Date().toISOString(),
+        last_synced_at: params.lastSyncedAt ?? new Date().toISOString(),
+      },
+      { onConflict: 'user_id,provider' },
+    )
+    .select('*')
+    .maybeSingle();
+
+  if (error) {
+    if (isMissingRelationOrColumnError(error.code)) return null;
+    throw normalizeSupabaseError(error, 'Unable to save connected account metadata.');
+  }
+  return (data as ConnectedMusicAccountRow | null) ?? null;
+}
+
+/**
+ * Loads non-secret connected music account records for the current user.
+ */
+export async function fetchConnectedMusicAccounts(
+  userId: string,
+): Promise<readonly ConnectedMusicAccountRow[]> {
+  const client = requireClient();
+  const { data, error } = await client
+    .from('connected_music_accounts')
+    .select('*')
+    .eq('user_id', userId)
+    .order('updated_at', { ascending: false });
+
+  if (error) {
+    if (isMissingRelationOrColumnError(error.code)) return [];
+    throw normalizeSupabaseError(error, 'Unable to load connected music accounts.');
+  }
+  return (data as ConnectedMusicAccountRow[] | null) ?? [];
+}
+
+/**
+ * Marks a connected provider account as disconnected in Supabase (owner-scoped).
+ */
+export async function markConnectedMusicAccountDisconnected(
+  userId: string,
+  provider: ImportSourceProvider,
+): Promise<void> {
+  const client = requireClient();
+  const { error } = await client
+    .from('connected_music_accounts')
+    .update({ status: 'disconnected' })
+    .eq('user_id', userId)
+    .eq('provider', provider);
+
+  if (error && !isMissingRelationOrColumnError(error.code)) {
+    throw normalizeSupabaseError(error, 'Unable to update disconnected account status.');
+  }
+}
+
+/**
+ * Appends an import audit entry to provider_import_history (owner-scoped).
+ */
+export async function recordProviderImportHistory(params: {
+  userId: string;
+  playlistId?: string | null;
+  source: ImportSourceProvider;
+  sourcePlaylistId: string;
+  sourcePlaylistName: string;
+  action: 'imported' | 'updated' | 'skipped' | 'failed';
+  status: 'completed' | 'partial' | 'skipped' | 'failed' | 'cancelled';
+  totalTracks: number;
+  matchedCount: number;
+  needsReviewCount: number;
+  unmatchedCount: number;
+  duplicateCount: number;
+  unavailableCount: number;
+  errorMessage?: string | null;
+  startedAt: string;
+  completedAt?: string | null;
+}): Promise<ProviderImportHistoryRow | null> {
+  const client = requireClient();
+  const safePlaylistId =
+    params.playlistId && isValidUuid(params.playlistId) ? params.playlistId : null;
+  const { data, error } = await client
+    .from('provider_import_history')
+    .insert({
+      user_id: params.userId,
+      playlist_id: safePlaylistId,
+      source: params.source,
+      source_playlist_id: params.sourcePlaylistId.slice(0, 180),
+      source_playlist_name: params.sourcePlaylistName.slice(0, 200) || 'Imported Playlist',
+      action: params.action,
+      status: params.status,
+      total_tracks: Math.max(0, Math.floor(params.totalTracks)),
+      matched_count: Math.max(0, Math.floor(params.matchedCount)),
+      needs_review_count: Math.max(0, Math.floor(params.needsReviewCount)),
+      unmatched_count: Math.max(0, Math.floor(params.unmatchedCount)),
+      duplicate_count: Math.max(0, Math.floor(params.duplicateCount)),
+      unavailable_count: Math.max(0, Math.floor(params.unavailableCount)),
+      error_message: params.errorMessage ? params.errorMessage.slice(0, 500) : null,
+      started_at: params.startedAt,
+      completed_at: params.completedAt ?? new Date().toISOString(),
+    })
+    .select('*')
+    .maybeSingle();
+
+  if (error) {
+    if (isMissingRelationOrColumnError(error.code)) return null;
+    throw normalizeSupabaseError(error, 'Unable to record import history.');
+  }
+  return (data as ProviderImportHistoryRow | null) ?? null;
+}
+
+/**
+ * Fetches recent playlist import history entries owned by the authenticated user.
+ */
+export async function fetchProviderImportHistory(
+  userId: string,
+  limit = 20,
+): Promise<readonly ProviderImportHistoryRow[]> {
+  const client = requireClient();
+  const safeLimit = Math.min(Math.max(Math.floor(limit), 1), 100);
+  const { data, error } = await client
+    .from('provider_import_history')
+    .select('*')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .limit(safeLimit);
+
+  if (error) {
+    if (isMissingRelationOrColumnError(error.code)) return [];
+    throw normalizeSupabaseError(error, 'Unable to load import history.');
+  }
+  return (data as ProviderImportHistoryRow[] | null) ?? [];
+}
+

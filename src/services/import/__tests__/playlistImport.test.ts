@@ -11,12 +11,18 @@ import {
   GOOGLE_YOUTUBE_SCOPES,
 } from '../../../server/googleOAuth.ts';
 import { createApiApp } from '../../../server/createApp.ts';
+import crypto from 'node:crypto';
 import {
   buildSpotifyAuthorizeUrl,
   clearSpotifyOAuthStoresForTest,
   SPOTIFY_IMPORT_SCOPES,
   SPOTIFY_SCOPES,
 } from '../../../server/spotifyOAuth.ts';
+import {
+  createPkcePair,
+  decryptOAuthToken,
+  encryptOAuthToken,
+} from '../../../server/tokenCrypto.ts';
 import { normalizeVercelRequestUrl } from '../../../server/vercelHandler.ts';
 import { normalizeTrack } from '../../music/core/MusicNormalizer.ts';
 import { MusicEngine } from '../../music/core/MusicEngine.ts';
@@ -548,9 +554,13 @@ describe('Playlist Import System', () => {
       clearGoogleOAuthStoresForTest();
       clearSpotifyOAuthStoresForTest();
 
-      const mockOAuthFetch: typeof fetch = async (input) => {
+      let capturedTokenBody = '';
+      let capturedRevokeBody = '';
+
+      const mockOAuthFetch: typeof fetch = async (input, init) => {
         const url = String(input);
         if (url.includes('oauth2.googleapis.com/token')) {
+          capturedTokenBody = String(init?.body ?? '');
           return new Response(
             JSON.stringify({
               access_token: 'mock-google-access',
@@ -575,6 +585,7 @@ describe('Playlist Import System', () => {
           );
         }
         if (url.includes('oauth2.googleapis.com/revoke')) {
+          capturedRevokeBody = String(init?.body ?? '');
           return new Response('', { status: 200 });
         }
         return new Response('{}', { status: 404 });
@@ -592,8 +603,11 @@ describe('Playlist Import System', () => {
           urlJson.callbackUrl,
           'https://melody-x.example.com/auth/google/callback',
         );
+        const parsedAuthUrl = new URL(urlJson.url);
+        assert.equal(parsedAuthUrl.searchParams.get('code_challenge_method'), 'S256');
+        assert.ok((parsedAuthUrl.searchParams.get('code_challenge') || '').length >= 43);
         const stateCookie = (urlResp.headers.get('set-cookie') || '').split(';')[0];
-        const mintedState = new URL(urlJson.url).searchParams.get('state')!;
+        const mintedState = parsedAuthUrl.searchParams.get('state')!;
         assert.ok(stateCookie.startsWith('google_oauth_state_nonce='));
 
         // 2. Reject forged callback without nonce cookie
@@ -613,6 +627,7 @@ describe('Playlist Import System', () => {
           { headers: { Cookie: stateCookie2 } },
         );
         assert.equal(goodCb.status, 200);
+        assert.ok(capturedTokenBody.includes('code_verifier='));
         const goodHtml = await goodCb.text();
         assert.ok(goodHtml.includes('GOOGLE_OAUTH_AUTH_SUCCESS'));
         assert.ok(goodHtml.includes('window.location.origin'));
@@ -623,6 +638,17 @@ describe('Playlist Import System', () => {
           .split(';')[0];
         assert.ok(sessionCookie);
 
+        // 3b. Status exposes granted scopes but never raw tokens
+        const statusResp = await fetch(`${srv.baseUrl}/api/auth/google/status`, {
+          headers: { Cookie: sessionCookie },
+        });
+        assert.equal(statusResp.status, 200);
+        const statusJson = (await statusResp.json()) as Record<string, unknown>;
+        assert.equal(statusJson.connected, true);
+        assert.deepEqual(statusJson.scopes, [GOOGLE_YOUTUBE_SCOPES]);
+        assert.ok(!('accessToken' in statusJson));
+        assert.ok(!('refreshToken' in statusJson));
+
         // 4. Logout rejects missing Origin header
         const badLogout = await fetch(`${srv.baseUrl}/api/auth/google/logout`, {
           method: 'POST',
@@ -630,7 +656,7 @@ describe('Playlist Import System', () => {
         });
         assert.equal(badLogout.status, 403);
 
-        // 5. Logout succeeds with matching Origin
+        // 5. Logout succeeds with matching Origin and revokes decrypted refresh token
         const goodLogout = await fetch(`${srv.baseUrl}/api/auth/google/logout`, {
           method: 'POST',
           headers: {
@@ -639,6 +665,7 @@ describe('Playlist Import System', () => {
           },
         });
         assert.equal(goodLogout.status, 200);
+        assert.ok(capturedRevokeBody.includes('token=mock-google-refresh'));
 
         // 6. Reject oversized batch on /api/import/match
         const tooMany = await fetch(`${srv.baseUrl}/api/import/match`, {
@@ -714,6 +741,58 @@ describe('Playlist Import System', () => {
         assert.ok(!content.includes('formatProviderLabel'), `${relPath} must not reference formatProviderLabel`);
         assert.ok(!content.includes('getMusicProviderLabel'), `${relPath} must not reference getMusicProviderLabel`);
       }
+      const importUi = fs.readFileSync(
+        path.resolve('src/features/import/ImportPlaylistsSection.tsx'),
+        'utf8',
+      );
+      assert.ok(
+        importUi.includes('event.source !== popupRef.current'),
+        'ImportPlaylistsSection must verify event.source === popupRef.current',
+      );
+    });
+
+    it('encrypts OAuth refresh tokens with AES-256-GCM and generates valid S256 PKCE pairs', () => {
+      const secret = 'refresh_token_sensitive_value_12345';
+      const ct1 = encryptOAuthToken(secret);
+      const ct2 = encryptOAuthToken(secret);
+      assert.notEqual(ct1, secret);
+      assert.ok(!ct1.includes(secret));
+      assert.notEqual(ct1, ct2, 'Each encryption must use a fresh random IV');
+      assert.equal(decryptOAuthToken(ct1), secret);
+      assert.equal(decryptOAuthToken(ct2), secret);
+
+      // Tampering must fail authentication and return null
+      const tampered = ct1.slice(0, -2) + (ct1.endsWith('aa') ? 'bb' : 'aa');
+      assert.equal(decryptOAuthToken(tampered), null);
+
+      const { codeVerifier, codeChallenge } = createPkcePair();
+      assert.ok(codeVerifier.length >= 43);
+      const expectedChallenge = crypto
+        .createHash('sha256')
+        .update(codeVerifier, 'utf8')
+        .digest('base64url');
+      assert.equal(codeChallenge, expectedChallenge);
+    });
+
+    it('unified importer migration creates owner-only RLS tables without storing tokens', () => {
+      const sql = fs.readFileSync(
+        path.resolve('supabase/migrations/20261220000300_unified_playlist_importer.sql'),
+        'utf8',
+      );
+      assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.connected_music_accounts'));
+      assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.imported_playlists'));
+      assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.provider_import_history'));
+      assert.ok(sql.includes('ALTER TABLE public.connected_music_accounts ENABLE ROW LEVEL SECURITY'));
+      assert.ok(sql.includes('ALTER TABLE public.imported_playlists ENABLE ROW LEVEL SECURITY'));
+      assert.ok(sql.includes('ALTER TABLE public.provider_import_history ENABLE ROW LEVEL SECURITY'));
+      assert.ok(sql.includes('REVOKE ALL ON TABLE public.oauth_provider_tokens FROM anon, authenticated'));
+
+      const accountsBlock = sql.slice(
+        sql.indexOf('CREATE TABLE IF NOT EXISTS public.connected_music_accounts'),
+        sql.indexOf('ALTER TABLE public.connected_music_accounts'),
+      );
+      assert.ok(!accountsBlock.includes('access_token'));
+      assert.ok(!accountsBlock.includes('refresh_token'));
     });
   });
 });

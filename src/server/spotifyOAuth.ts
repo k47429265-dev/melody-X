@@ -3,6 +3,11 @@ import type { CookieOptions } from 'express';
 import { isOriginAllowed } from '../services/monitoring/serverSecurity.ts';
 import { isValidSpotifyBase62Id } from '../services/playback/MediaUrlValidator.ts';
 import type { SpotifyTokenResponse, SpotifyUserProfileRaw } from '../services/music/providers/spotify/spotify.types.ts';
+import {
+  createPkcePair,
+  decryptOAuthToken,
+  encryptOAuthToken,
+} from './tokenCrypto.ts';
 
 export const SPOTIFY_AUTHORIZE_URL = 'https://accounts.spotify.com/authorize';
 export const SPOTIFY_TOKEN_URL = 'https://accounts.spotify.com/api/token';
@@ -43,7 +48,7 @@ export interface SpotifySessionUser {
 export interface SpotifyOAuthSessionEntry {
   sessionId: string;
   accessToken: string;
-  refreshToken: string | null;
+  encryptedRefreshToken: string | null;
   accessTokenExpiresAtMs: number;
   sessionExpiresAtMs: number;
   scope: string;
@@ -52,6 +57,7 @@ export interface SpotifyOAuthSessionEntry {
 
 interface PendingStateEntry {
   nonceHash: string;
+  codeVerifier: string;
   expiresAt: number;
 }
 
@@ -114,7 +120,12 @@ function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
-export function createOAuthState(): { state: string; nonce: string } {
+export function createOAuthState(): {
+  state: string;
+  nonce: string;
+  codeVerifier: string;
+  codeChallenge: string;
+} {
   const now = Date.now();
   for (const [key, entry] of pendingStates.entries()) {
     if (entry.expiresAt <= now) pendingStates.delete(key);
@@ -127,29 +138,45 @@ export function createOAuthState(): { state: string; nonce: string } {
 
   const state = crypto.randomBytes(32).toString('hex');
   const nonce = crypto.randomBytes(32).toString('hex');
+  const { codeVerifier, codeChallenge } = createPkcePair();
   pendingStates.set(state, {
     nonceHash: sha256Hex(nonce),
+    codeVerifier,
     expiresAt: now + STATE_TTL_MS,
   });
-  return { state, nonce };
+  return { state, nonce, codeVerifier, codeChallenge };
+}
+
+export function consumeOAuthStateEntry(
+  incomingState: string | undefined,
+  cookieNonce: string | undefined,
+): { valid: boolean; codeVerifier?: string } {
+  if (!incomingState || !cookieNonce) return { valid: false };
+  const entry = pendingStates.get(incomingState);
+  if (!entry) return { valid: false };
+  pendingStates.delete(incomingState);
+  if (entry.expiresAt <= Date.now()) return { valid: false };
+
+  const expectedBuf = Buffer.from(entry.nonceHash, 'utf8');
+  const actualBuf = Buffer.from(sha256Hex(cookieNonce), 'utf8');
+  const valid =
+    expectedBuf.length === actualBuf.length &&
+    crypto.timingSafeEqual(expectedBuf, actualBuf);
+  return valid ? { valid: true, codeVerifier: entry.codeVerifier } : { valid: false };
 }
 
 export function consumeOAuthState(
   incomingState: string | undefined,
   cookieNonce: string | undefined,
 ): boolean {
-  if (!incomingState || !cookieNonce) return false;
-  const entry = pendingStates.get(incomingState);
-  if (!entry) return false;
-  pendingStates.delete(incomingState);
-  if (entry.expiresAt <= Date.now()) return false;
+  return consumeOAuthStateEntry(incomingState, cookieNonce).valid;
+}
 
-  const expectedBuf = Buffer.from(entry.nonceHash, 'utf8');
-  const actualBuf = Buffer.from(sha256Hex(cookieNonce), 'utf8');
-  return (
-    expectedBuf.length === actualBuf.length &&
-    crypto.timingSafeEqual(expectedBuf, actualBuf)
-  );
+export function decryptSpotifyRefreshToken(
+  session: SpotifyOAuthSessionEntry | null | undefined,
+): string | null {
+  if (!session?.encryptedRefreshToken) return null;
+  return decryptOAuthToken(session.encryptedRefreshToken);
 }
 
 export function saveSpotifySession(entry: SpotifyOAuthSessionEntry): void {
@@ -202,7 +229,8 @@ export async function getValidSpotifySession(
     return session;
   }
 
-  if (!session.refreshToken) {
+  const refreshToken = decryptSpotifyRefreshToken(session);
+  if (!refreshToken) {
     return session;
   }
 
@@ -222,7 +250,7 @@ export async function getValidSpotifySession(
       },
       body: new URLSearchParams({
         grant_type: 'refresh_token',
-        refresh_token: session.refreshToken,
+        refresh_token: refreshToken,
       }),
     });
 
@@ -243,7 +271,9 @@ export async function getValidSpotifySession(
     const updated: SpotifyOAuthSessionEntry = {
       ...session,
       accessToken: tokenData.access_token,
-      refreshToken: tokenData.refresh_token ?? session.refreshToken,
+      encryptedRefreshToken: tokenData.refresh_token
+        ? encryptOAuthToken(tokenData.refresh_token)
+        : session.encryptedRefreshToken,
       accessTokenExpiresAtMs: Date.now() + expiresInSec * 1000,
       scope: tokenData.scope ?? session.scope,
     };
@@ -258,6 +288,7 @@ export function buildSpotifyAuthorizeUrl(
   clientId: string,
   state: string,
   purpose: 'full' | 'import' = 'full',
+  codeChallenge?: string,
 ): string {
   const params = new URLSearchParams({
     client_id: clientId,
@@ -267,6 +298,10 @@ export function buildSpotifyAuthorizeUrl(
     state,
     show_dialog: 'true',
   });
+  if (codeChallenge) {
+    params.set('code_challenge_method', 'S256');
+    params.set('code_challenge', codeChallenge);
+  }
   return `${SPOTIFY_AUTHORIZE_URL}?${params.toString()}`;
 }
 
@@ -274,9 +309,18 @@ export async function exchangeSpotifyCodeForSession(params: {
   code: string;
   clientId: string;
   clientSecret: string;
+  codeVerifier?: string;
   fetchFn?: typeof fetch;
 }): Promise<SpotifyOAuthSessionEntry> {
   const fetchFn = params.fetchFn ?? fetch;
+  const form = new URLSearchParams({
+    grant_type: 'authorization_code',
+    code: params.code,
+    redirect_uri: getSpotifyRedirectUri(),
+  });
+  if (params.codeVerifier) {
+    form.set('code_verifier', params.codeVerifier);
+  }
   const tokenResp = await fetchFn(SPOTIFY_TOKEN_URL, {
     method: 'POST',
     headers: {
@@ -284,11 +328,7 @@ export async function exchangeSpotifyCodeForSession(params: {
       'Content-Type': 'application/x-www-form-urlencoded',
       Accept: 'application/json',
     },
-    body: new URLSearchParams({
-      grant_type: 'authorization_code',
-      code: params.code,
-      redirect_uri: getSpotifyRedirectUri(),
-    }),
+    body: form,
   });
 
   const tokenData = (await tokenResp.json().catch(() => null)) as
@@ -339,10 +379,12 @@ export async function exchangeSpotifyCodeForSession(params: {
   const entry: SpotifyOAuthSessionEntry = {
     sessionId,
     accessToken: tokenData.access_token,
-    refreshToken: tokenData.refresh_token ?? null,
+    encryptedRefreshToken: tokenData.refresh_token
+      ? encryptOAuthToken(tokenData.refresh_token)
+      : null,
     accessTokenExpiresAtMs: now + expiresInSec * 1000,
     sessionExpiresAtMs: now + SESSION_TTL_MS,
-    scope: tokenData.scope ?? SPOTIFY_SCOPES,
+    scope: tokenData.scope ?? SPOTIFY_IMPORT_SCOPES,
     user,
   };
   saveSpotifySession(entry);

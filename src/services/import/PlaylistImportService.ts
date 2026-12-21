@@ -18,10 +18,12 @@ import type { UnifiedTrack } from '../music/core/types';
 import type { PlayableTrack } from '../playback/PlaybackState';
 import { usePersonalizationStore } from '../personalization/personalizationStore';
 import {
+  findExistingImportedPlaylist,
+  recordProviderImportHistory,
   saveImportedPlaylistToCloud,
   updateImportedTrackMatchInCloud,
 } from '../supabase/importDb';
-import type { ImportTrackInput } from './TrackMatchingEngine';
+import type { ImportTrackInput, ImportTrackMatchResult } from './TrackMatchingEngine';
 
 function unifiedTrackToPlayableTrack(track: UnifiedTrack): PlayableTrack {
   const providerId: PlayableTrack['providerId'] =
@@ -110,6 +112,8 @@ export interface PlaylistImportSummary {
   readonly source: ImportSourceProvider;
   readonly sourcePlaylistId: string;
   readonly sourcePlaylistName: string;
+  readonly action: 'imported' | 'updated' | 'skipped' | 'failed';
+  readonly skipped?: boolean;
   readonly totalFetched: number;
   readonly matchedCount: number;
   readonly needsReviewCount: number;
@@ -118,6 +122,28 @@ export interface PlaylistImportSummary {
   readonly unavailableCount: number;
   readonly cloudSaved: boolean;
   readonly error: string | null;
+}
+
+export interface PreviewTrackItem {
+  readonly source: ImportSourceProvider;
+  readonly sourceTrackId: string;
+  readonly position: number;
+  readonly title: string;
+  readonly artist: string;
+  readonly album: string | null;
+  readonly durationSec: number | null;
+  readonly isrc: string | null;
+  readonly artworkUrl: string | null;
+  readonly unavailable: boolean;
+  readonly unavailableReason: string | null;
+}
+
+export interface PreviewPlaylistTracksPage {
+  readonly items: readonly PreviewTrackItem[];
+  readonly totalEstimate: number | null;
+  readonly hasMore: boolean;
+  readonly nextCursor: string | number | null;
+  readonly unavailableCount: number;
 }
 
 const MATCH_BATCH_SIZE = 4;
@@ -252,6 +278,136 @@ export async function fetchAllExternalPlaylistTracks(params: {
 }
 
 /**
+ * Fetches a single page of external playlist track metadata for pre-import preview
+ * without modifying the user's Melody X library.
+ */
+export async function previewExternalPlaylistTracks(params: {
+  source: ImportSourceProvider;
+  playlistId: string;
+  cursor?: string | number | null;
+  pageSize?: number;
+  startPosition?: number;
+  signal?: AbortSignal;
+}): Promise<PreviewPlaylistTracksPage> {
+  const startPos = params.startPosition ?? 0;
+
+  if (params.source === 'spotify') {
+    const offset = typeof params.cursor === 'number' ? Math.max(0, params.cursor) : 0;
+    const limit = Math.min(Math.max(params.pageSize ?? 25, 1), 100);
+    const page = await withRateLimitRetry(() =>
+      musicApiClient.getSpotifyPlaylistTracksPage(params.playlistId, {
+        offset,
+        limit,
+        signal: params.signal,
+      }),
+    );
+
+    const items: PreviewTrackItem[] = page.items.map((item, idx) => ({
+      source: 'spotify',
+      sourceTrackId: item.id,
+      position: startPos + idx,
+      title: item.title,
+      artist: item.artist,
+      album: item.album,
+      durationSec: item.durationSec,
+      isrc: item.isrc,
+      artworkUrl: item.artworkUrl,
+      unavailable: false,
+      unavailableReason: null,
+    }));
+
+    return {
+      items,
+      totalEstimate: page.total,
+      hasMore: page.hasMore && page.nextOffset !== null,
+      nextCursor: page.nextOffset,
+      unavailableCount: page.skippedUnavailableCount,
+    };
+  }
+
+  const pageToken = typeof params.cursor === 'string' && params.cursor ? params.cursor : undefined;
+  const maxResults = Math.min(Math.max(params.pageSize ?? 25, 1), 50);
+  const page = await withRateLimitRetry(() =>
+    musicApiClient.getYouTubePlaylistItemsPage(params.playlistId, {
+      pageToken,
+      maxResults,
+      signal: params.signal,
+    }),
+  );
+
+  let unavailableCount = 0;
+  const items: PreviewTrackItem[] = page.items.map((item, idx) => {
+    const isUnavailable = item.availability === 'unavailable';
+    if (isUnavailable) unavailableCount += 1;
+    return {
+      source: 'youtube',
+      sourceTrackId: item.videoId,
+      position: startPos + idx,
+      title: item.title,
+      artist: item.artist,
+      album: item.album ?? null,
+      durationSec: item.durationSec ?? null,
+      isrc: null,
+      artworkUrl: isUnavailable ? null : (item.artworkUrl ?? null),
+      unavailable: isUnavailable,
+      unavailableReason: isUnavailable
+        ? item.title === 'Private video'
+          ? 'Private video'
+          : 'Deleted or unavailable'
+        : null,
+    };
+  });
+
+  return {
+    items,
+    totalEstimate: page.totalResults,
+    hasMore: Boolean(page.nextPageToken),
+    nextCursor: page.nextPageToken ?? null,
+    unavailableCount,
+  };
+}
+
+/**
+ * Checks playable matches for previewed tracks in safe small batches (max 4/req)
+ * without modifying the user's playlists.
+ */
+export async function previewMatchTracks(params: {
+  tracks: readonly PreviewTrackItem[];
+  allowYouTubeFallback?: boolean;
+  signal?: AbortSignal;
+}): Promise<ReadonlyMap<number, ImportTrackMatchResult>> {
+  const resultMap = new Map<number, ImportTrackMatchResult>();
+  const matchable = params.tracks.filter((t) => !t.unavailable);
+
+  for (let i = 0; i < matchable.length; i += MATCH_BATCH_SIZE) {
+    if (params.signal?.aborted) break;
+    const batch = matchable.slice(i, i + MATCH_BATCH_SIZE);
+    const response = await withRateLimitRetry(() =>
+      musicApiClient.matchImportTracks({
+        tracks: batch.map((t) => ({
+          source: t.source,
+          sourceTrackId: t.sourceTrackId,
+          position: t.position,
+          title: t.title,
+          artist: t.artist,
+          album: t.album,
+          durationSec: t.durationSec,
+          isrc: t.isrc,
+          artworkUrl: t.artworkUrl,
+        })),
+        allowYouTubeFallback: params.allowYouTubeFallback !== false,
+        signal: params.signal,
+      }),
+    );
+    for (const r of response.results) {
+      resultMap.set(r.position, r);
+    }
+  }
+
+  return resultMap;
+}
+
+/**
  * Imports one external playlist: paginates items, detects duplicates, batch-matches
  * tracks against Melody X providers, saves locally, and syncs to Supabase when signed in.
  */
@@ -260,10 +416,14 @@ export async function importSingleExternalPlaylist(params: {
   currentIndex: number;
   totalPlaylists: number;
   allowYouTubeFallback?: boolean;
+  duplicateMode?: 'update' | 'skip';
   signal?: AbortSignal;
   onProgress?: (progress: PlaylistImportProgress) => void;
 }): Promise<PlaylistImportSummary> {
   const { candidate } = params;
+  const startedAt = new Date().toISOString();
+  const duplicateMode = params.duplicateMode ?? 'update';
+  const activeUserId = getActiveCloudUserId();
   const emit = (
     phase: PlaylistImportProgress['phase'],
     counts: {
@@ -287,6 +447,71 @@ export async function importSingleExternalPlaylist(params: {
   };
 
   try {
+    // Check if playlist already exists when duplicateMode === 'skip'
+    const localExisting = useLibraryStore
+      .getState()
+      .userPlaylists.find(
+        (pl) => pl.source === candidate.source && pl.sourcePlaylistId === candidate.id,
+      );
+    let cloudExisting = false;
+    if (activeUserId && !localExisting) {
+      const existingRow = await findExistingImportedPlaylist(
+        activeUserId,
+        candidate.source,
+        candidate.id,
+      ).catch(() => null);
+      cloudExisting = Boolean(existingRow);
+    }
+
+    if (duplicateMode === 'skip' && (localExisting || cloudExisting)) {
+      emit('completed', {
+        processedTracks: candidate.trackCount,
+        totalTracks: candidate.trackCount,
+        matchedCount: 0,
+        needsReviewCount: 0,
+        unmatchedCount: 0,
+        duplicateCount: 0,
+        unavailableCount: 0,
+        statusMessage: `Skipped "${candidate.name}" (already imported).`,
+      });
+
+      if (activeUserId) {
+        await recordProviderImportHistory({
+          userId: activeUserId,
+          playlistId: localExisting?.id ?? null,
+          source: candidate.source,
+          sourcePlaylistId: candidate.id,
+          sourcePlaylistName: candidate.name,
+          action: 'skipped',
+          status: 'skipped',
+          totalTracks: candidate.trackCount,
+          matchedCount: 0,
+          needsReviewCount: 0,
+          unmatchedCount: 0,
+          duplicateCount: 0,
+          unavailableCount: 0,
+          startedAt,
+        }).catch(() => {});
+      }
+
+      return {
+        playlist: localExisting ?? null,
+        source: candidate.source,
+        sourcePlaylistId: candidate.id,
+        sourcePlaylistName: candidate.name,
+        action: 'skipped',
+        skipped: true,
+        totalFetched: 0,
+        matchedCount: 0,
+        needsReviewCount: 0,
+        unmatchedCount: 0,
+        duplicateCount: 0,
+        unavailableCount: 0,
+        cloudSaved: Boolean(activeUserId),
+        error: null,
+      };
+    }
+
     emit('fetching', {
       processedTracks: 0,
       totalTracks: candidate.trackCount,
@@ -537,9 +762,10 @@ export async function importSingleExternalPlaylist(params: {
       statusMessage: `Saving "${candidate.name}" to your library...`,
     });
 
-    const activeUserId = getActiveCloudUserId();
     let cloudSaved = false;
     let resolvedPlaylistId: string | undefined;
+    let createdInCloud: boolean | null = null;
+    const hadLocalExisting = Boolean(localExisting);
 
     if (activeUserId) {
       try {
@@ -557,14 +783,26 @@ export async function importSingleExternalPlaylist(params: {
           importStatus,
           matchedTrackIds,
           importedTracks: importedRecords,
+          matchStats: {
+            totalTracks,
+            matchedCount,
+            needsReviewCount,
+            unmatchedCount,
+            duplicateCount,
+            unavailableCount,
+          },
         });
         resolvedPlaylistId = cloudRes.playlist.id;
+        createdInCloud = cloudRes.created;
         cloudSaved = true;
       } catch {
         // Keep local library copy even if cloud migration hasn't run yet
         cloudSaved = false;
       }
     }
+
+    const action: 'imported' | 'updated' =
+      createdInCloud === false || hadLocalExisting ? 'updated' : 'imported';
 
     const savedPlaylist = useLibraryStore.getState().upsertImportedPlaylist({
       id: resolvedPlaylistId,
@@ -582,6 +820,26 @@ export async function importSingleExternalPlaylist(params: {
       cloudSyncState: activeUserId ? (cloudSaved ? 'synced' : 'pending') : 'local',
     });
 
+    if (activeUserId) {
+      await recordProviderImportHistory({
+        userId: activeUserId,
+        playlistId: resolvedPlaylistId ?? savedPlaylist.id,
+        source: candidate.source,
+        sourcePlaylistId: candidate.id,
+        sourcePlaylistName: candidate.name,
+        action,
+        status: importStatus === 'partial' ? 'partial' : 'completed',
+        totalTracks,
+        matchedCount,
+        needsReviewCount,
+        unmatchedCount,
+        duplicateCount,
+        unavailableCount,
+        startedAt,
+        completedAt: importedAt,
+      }).catch(() => {});
+    }
+
     emit('completed', {
       processedTracks: totalTracks,
       totalTracks,
@@ -590,7 +848,7 @@ export async function importSingleExternalPlaylist(params: {
       unmatchedCount,
       duplicateCount,
       unavailableCount,
-      statusMessage: `Imported "${candidate.name}": ${matchedCount} matched${
+      statusMessage: `${action === 'updated' ? 'Updated' : 'Imported'} "${candidate.name}": ${matchedCount} matched${
         needsReviewCount > 0 ? `, ${needsReviewCount} to review` : ''
       }${unmatchedCount > 0 ? `, ${unmatchedCount} unmatched` : ''}.`,
     });
@@ -600,6 +858,7 @@ export async function importSingleExternalPlaylist(params: {
       source: candidate.source,
       sourcePlaylistId: candidate.id,
       sourcePlaylistName: candidate.name,
+      action,
       totalFetched: totalTracks,
       matchedCount,
       needsReviewCount,
@@ -617,6 +876,26 @@ export async function importSingleExternalPlaylist(params: {
         ? err.message
         : 'Unable to import playlist right now.';
 
+    if (activeUserId) {
+      await recordProviderImportHistory({
+        userId: activeUserId,
+        playlistId: null,
+        source: candidate.source,
+        sourcePlaylistId: candidate.id,
+        sourcePlaylistName: candidate.name,
+        action: 'failed',
+        status: isCancelled ? 'cancelled' : 'failed',
+        totalTracks: candidate.trackCount,
+        matchedCount: 0,
+        needsReviewCount: 0,
+        unmatchedCount: 0,
+        duplicateCount: 0,
+        unavailableCount: 0,
+        errorMessage: message,
+        startedAt,
+      }).catch(() => {});
+    }
+
     emit(isCancelled ? 'cancelled' : 'error', {
       processedTracks: 0,
       totalTracks: candidate.trackCount,
@@ -633,6 +912,7 @@ export async function importSingleExternalPlaylist(params: {
       source: candidate.source,
       sourcePlaylistId: candidate.id,
       sourcePlaylistName: candidate.name,
+      action: 'failed',
       totalFetched: 0,
       matchedCount: 0,
       needsReviewCount: 0,

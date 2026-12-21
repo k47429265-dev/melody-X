@@ -1,6 +1,11 @@
 import crypto from 'node:crypto';
 import type { CookieOptions } from 'express';
 import { getAppUrl, SESSION_TTL_MS } from './spotifyOAuth.ts';
+import {
+  createPkcePair,
+  decryptOAuthToken,
+  encryptOAuthToken,
+} from './tokenCrypto.ts';
 
 export const GOOGLE_AUTHORIZE_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 export const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -28,7 +33,7 @@ export interface GoogleSessionUser {
 export interface GoogleOAuthSessionEntry {
   sessionId: string;
   accessToken: string;
-  refreshToken: string | null;
+  encryptedRefreshToken: string | null;
   accessTokenExpiresAtMs: number;
   sessionExpiresAtMs: number;
   scope: string;
@@ -37,6 +42,7 @@ export interface GoogleOAuthSessionEntry {
 
 interface PendingStateEntry {
   nonceHash: string;
+  codeVerifier: string;
   expiresAt: number;
 }
 
@@ -98,7 +104,12 @@ function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
-export function createGoogleOAuthState(): { state: string; nonce: string } {
+export function createGoogleOAuthState(): {
+  state: string;
+  nonce: string;
+  codeVerifier: string;
+  codeChallenge: string;
+} {
   const now = Date.now();
   for (const [key, entry] of pendingStates.entries()) {
     if (entry.expiresAt <= now) pendingStates.delete(key);
@@ -111,29 +122,45 @@ export function createGoogleOAuthState(): { state: string; nonce: string } {
 
   const state = crypto.randomBytes(32).toString('hex');
   const nonce = crypto.randomBytes(32).toString('hex');
+  const { codeVerifier, codeChallenge } = createPkcePair();
   pendingStates.set(state, {
     nonceHash: sha256Hex(nonce),
+    codeVerifier,
     expiresAt: now + STATE_TTL_MS,
   });
-  return { state, nonce };
+  return { state, nonce, codeVerifier, codeChallenge };
+}
+
+export function consumeGoogleOAuthStateEntry(
+  incomingState: string | undefined,
+  cookieNonce: string | undefined,
+): { valid: boolean; codeVerifier?: string } {
+  if (!incomingState || !cookieNonce) return { valid: false };
+  const entry = pendingStates.get(incomingState);
+  if (!entry) return { valid: false };
+  pendingStates.delete(incomingState);
+  if (entry.expiresAt <= Date.now()) return { valid: false };
+
+  const expectedBuf = Buffer.from(entry.nonceHash, 'utf8');
+  const actualBuf = Buffer.from(sha256Hex(cookieNonce), 'utf8');
+  const valid =
+    expectedBuf.length === actualBuf.length &&
+    crypto.timingSafeEqual(expectedBuf, actualBuf);
+  return valid ? { valid: true, codeVerifier: entry.codeVerifier } : { valid: false };
 }
 
 export function consumeGoogleOAuthState(
   incomingState: string | undefined,
   cookieNonce: string | undefined,
 ): boolean {
-  if (!incomingState || !cookieNonce) return false;
-  const entry = pendingStates.get(incomingState);
-  if (!entry) return false;
-  pendingStates.delete(incomingState);
-  if (entry.expiresAt <= Date.now()) return false;
+  return consumeGoogleOAuthStateEntry(incomingState, cookieNonce).valid;
+}
 
-  const expectedBuf = Buffer.from(entry.nonceHash, 'utf8');
-  const actualBuf = Buffer.from(sha256Hex(cookieNonce), 'utf8');
-  return (
-    expectedBuf.length === actualBuf.length &&
-    crypto.timingSafeEqual(expectedBuf, actualBuf)
-  );
+export function decryptGoogleRefreshToken(
+  session: GoogleOAuthSessionEntry | null | undefined,
+): string | null {
+  if (!session?.encryptedRefreshToken) return null;
+  return decryptOAuthToken(session.encryptedRefreshToken);
 }
 
 export function saveGoogleSession(entry: GoogleOAuthSessionEntry): void {
@@ -171,7 +198,11 @@ export function clearGoogleOAuthStoresForTest(): void {
   googleSessions.clear();
 }
 
-export function buildGoogleAuthorizeUrl(clientId: string, state: string): string {
+export function buildGoogleAuthorizeUrl(
+  clientId: string,
+  state: string,
+  codeChallenge?: string,
+): string {
   const params = new URLSearchParams({
     client_id: clientId,
     redirect_uri: getGoogleRedirectUri(),
@@ -182,6 +213,10 @@ export function buildGoogleAuthorizeUrl(clientId: string, state: string): string
     prompt: 'consent',
     state,
   });
+  if (codeChallenge) {
+    params.set('code_challenge_method', 'S256');
+    params.set('code_challenge', codeChallenge);
+  }
   return `${GOOGLE_AUTHORIZE_URL}?${params.toString()}`;
 }
 
@@ -196,7 +231,8 @@ export async function getValidGoogleSession(
     return session;
   }
 
-  if (!session.refreshToken) {
+  const refreshToken = decryptGoogleRefreshToken(session);
+  if (!refreshToken) {
     if (Date.now() >= session.accessTokenExpiresAtMs) {
       googleSessions.delete(session.sessionId);
       return null;
@@ -221,7 +257,7 @@ export async function getValidGoogleSession(
         client_id: clientId,
         client_secret: clientSecret,
         grant_type: 'refresh_token',
-        refresh_token: session.refreshToken,
+        refresh_token: refreshToken,
       }),
     });
 
@@ -242,7 +278,9 @@ export async function getValidGoogleSession(
     const updated: GoogleOAuthSessionEntry = {
       ...session,
       accessToken: tokenData.access_token,
-      refreshToken: tokenData.refresh_token ?? session.refreshToken,
+      encryptedRefreshToken: tokenData.refresh_token
+        ? encryptOAuthToken(tokenData.refresh_token)
+        : session.encryptedRefreshToken,
       accessTokenExpiresAtMs: Date.now() + expiresInSec * 1000,
       scope: tokenData.scope ?? session.scope,
     };
@@ -257,22 +295,27 @@ export async function exchangeGoogleCodeForSession(params: {
   code: string;
   clientId: string;
   clientSecret: string;
+  codeVerifier?: string;
   fetchFn?: typeof fetch;
 }): Promise<GoogleOAuthSessionEntry> {
   const fetchFn = params.fetchFn ?? fetch;
+  const form = new URLSearchParams({
+    code: params.code,
+    client_id: params.clientId,
+    client_secret: params.clientSecret,
+    redirect_uri: getGoogleRedirectUri(),
+    grant_type: 'authorization_code',
+  });
+  if (params.codeVerifier) {
+    form.set('code_verifier', params.codeVerifier);
+  }
   const tokenResp = await fetchFn(GOOGLE_TOKEN_URL, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
       Accept: 'application/json',
     },
-    body: new URLSearchParams({
-      code: params.code,
-      client_id: params.clientId,
-      client_secret: params.clientSecret,
-      redirect_uri: getGoogleRedirectUri(),
-      grant_type: 'authorization_code',
-    }),
+    body: form,
   });
 
   const tokenData = (await tokenResp.json().catch(() => null)) as
@@ -333,7 +376,9 @@ export async function exchangeGoogleCodeForSession(params: {
   const entry: GoogleOAuthSessionEntry = {
     sessionId,
     accessToken: tokenData.access_token,
-    refreshToken: tokenData.refresh_token ?? null,
+    encryptedRefreshToken: tokenData.refresh_token
+      ? encryptOAuthToken(tokenData.refresh_token)
+      : null,
     accessTokenExpiresAtMs: now + expiresInSec * 1000,
     sessionExpiresAtMs: now + SESSION_TTL_MS,
     scope: tokenData.scope ?? GOOGLE_YOUTUBE_SCOPES,

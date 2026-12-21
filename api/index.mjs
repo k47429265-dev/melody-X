@@ -8856,10 +8856,75 @@ async function fetchYouTubePlaylistItemsPage(params) {
 }
 
 // src/server/googleOAuth.ts
-import crypto2 from "node:crypto";
+import crypto3 from "node:crypto";
 
 // src/server/spotifyOAuth.ts
+import crypto2 from "node:crypto";
+
+// src/server/tokenCrypto.ts
 import crypto from "node:crypto";
+var ENVELOPE_VERSION = "v1";
+var IV_LENGTH_BYTES = 12;
+var AUTH_TAG_LENGTH_BYTES = 16;
+var globalCryptoStore = globalThis;
+function resolveEncryptionKey() {
+  const configured = process.env["OAUTH_TOKEN_ENCRYPTION_KEY"]?.trim();
+  if (configured) {
+    if (/^[0-9a-fA-F]{64}$/.test(configured)) {
+      return Buffer.from(configured, "hex");
+    }
+    if (/^[A-Za-z0-9+/=]{43,44}$/.test(configured)) {
+      const decoded = Buffer.from(configured, "base64");
+      if (decoded.length === 32) {
+        return decoded;
+      }
+    }
+    return crypto.createHash("sha256").update(configured, "utf8").digest();
+  }
+  if (!globalCryptoStore.__melodyXOAuthEphemeralKey) {
+    globalCryptoStore.__melodyXOAuthEphemeralKey = crypto.randomBytes(32);
+  }
+  return globalCryptoStore.__melodyXOAuthEphemeralKey;
+}
+function encryptOAuthToken(plaintext) {
+  const key = resolveEncryptionKey();
+  const iv = crypto.randomBytes(IV_LENGTH_BYTES);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv, {
+    authTagLength: AUTH_TAG_LENGTH_BYTES
+  });
+  const encrypted = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  return `${ENVELOPE_VERSION}.${iv.toString("base64url")}.${authTag.toString("base64url")}.${encrypted.toString("base64url")}`;
+}
+function decryptOAuthToken(envelope) {
+  if (!envelope || typeof envelope !== "string") return null;
+  const parts = envelope.split(".");
+  if (parts.length !== 4 || parts[0] !== ENVELOPE_VERSION) return null;
+  try {
+    const key = resolveEncryptionKey();
+    const iv = Buffer.from(parts[1], "base64url");
+    const authTag = Buffer.from(parts[2], "base64url");
+    const ciphertext = Buffer.from(parts[3], "base64url");
+    if (iv.length !== IV_LENGTH_BYTES || authTag.length !== AUTH_TAG_LENGTH_BYTES) {
+      return null;
+    }
+    const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv, {
+      authTagLength: AUTH_TAG_LENGTH_BYTES
+    });
+    decipher.setAuthTag(authTag);
+    const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+    return decrypted.toString("utf8");
+  } catch {
+    return null;
+  }
+}
+function createPkcePair() {
+  const codeVerifier = crypto.randomBytes(48).toString("base64url");
+  const codeChallenge = crypto.createHash("sha256").update(codeVerifier, "utf8").digest("base64url");
+  return { codeVerifier, codeChallenge };
+}
+
+// src/server/spotifyOAuth.ts
 var SPOTIFY_AUTHORIZE_URL = "https://accounts.spotify.com/authorize";
 var SPOTIFY_TOKEN_URL2 = "https://accounts.spotify.com/api/token";
 var SPOTIFY_ME_URL = "https://api.spotify.com/v1/me";
@@ -8925,7 +8990,7 @@ function getStateCookieOptions() {
   };
 }
 function sha256Hex(value) {
-  return crypto.createHash("sha256").update(value, "utf8").digest("hex");
+  return crypto2.createHash("sha256").update(value, "utf8").digest("hex");
 }
 function createOAuthState() {
   const now = Date.now();
@@ -8937,23 +9002,30 @@ function createOAuthState() {
     if (!oldestKey) break;
     pendingStates.delete(oldestKey);
   }
-  const state = crypto.randomBytes(32).toString("hex");
-  const nonce = crypto.randomBytes(32).toString("hex");
+  const state = crypto2.randomBytes(32).toString("hex");
+  const nonce = crypto2.randomBytes(32).toString("hex");
+  const { codeVerifier, codeChallenge } = createPkcePair();
   pendingStates.set(state, {
     nonceHash: sha256Hex(nonce),
+    codeVerifier,
     expiresAt: now + STATE_TTL_MS
   });
-  return { state, nonce };
+  return { state, nonce, codeVerifier, codeChallenge };
 }
-function consumeOAuthState(incomingState, cookieNonce) {
-  if (!incomingState || !cookieNonce) return false;
+function consumeOAuthStateEntry(incomingState, cookieNonce) {
+  if (!incomingState || !cookieNonce) return { valid: false };
   const entry = pendingStates.get(incomingState);
-  if (!entry) return false;
+  if (!entry) return { valid: false };
   pendingStates.delete(incomingState);
-  if (entry.expiresAt <= Date.now()) return false;
+  if (entry.expiresAt <= Date.now()) return { valid: false };
   const expectedBuf = Buffer.from(entry.nonceHash, "utf8");
   const actualBuf = Buffer.from(sha256Hex(cookieNonce), "utf8");
-  return expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf);
+  const valid = expectedBuf.length === actualBuf.length && crypto2.timingSafeEqual(expectedBuf, actualBuf);
+  return valid ? { valid: true, codeVerifier: entry.codeVerifier } : { valid: false };
+}
+function decryptSpotifyRefreshToken(session) {
+  if (!session?.encryptedRefreshToken) return null;
+  return decryptOAuthToken(session.encryptedRefreshToken);
 }
 function saveSpotifySession(entry) {
   const now = Date.now();
@@ -8989,7 +9061,8 @@ async function getValidSpotifySession(sessionId, fetchFn = fetch) {
   if (Date.now() < session.accessTokenExpiresAtMs - 6e4) {
     return session;
   }
-  if (!session.refreshToken) {
+  const refreshToken = decryptSpotifyRefreshToken(session);
+  if (!refreshToken) {
     return session;
   }
   const clientId = process.env["SPOTIFY_CLIENT_ID"]?.trim();
@@ -9007,7 +9080,7 @@ async function getValidSpotifySession(sessionId, fetchFn = fetch) {
       },
       body: new URLSearchParams({
         grant_type: "refresh_token",
-        refresh_token: session.refreshToken
+        refresh_token: refreshToken
       })
     });
     if (!response.ok) {
@@ -9025,7 +9098,7 @@ async function getValidSpotifySession(sessionId, fetchFn = fetch) {
     const updated = {
       ...session,
       accessToken: tokenData.access_token,
-      refreshToken: tokenData.refresh_token ?? session.refreshToken,
+      encryptedRefreshToken: tokenData.refresh_token ? encryptOAuthToken(tokenData.refresh_token) : session.encryptedRefreshToken,
       accessTokenExpiresAtMs: Date.now() + expiresInSec * 1e3,
       scope: tokenData.scope ?? session.scope
     };
@@ -9035,7 +9108,7 @@ async function getValidSpotifySession(sessionId, fetchFn = fetch) {
     return session;
   }
 }
-function buildSpotifyAuthorizeUrl(clientId, state, purpose = "full") {
+function buildSpotifyAuthorizeUrl(clientId, state, purpose = "full", codeChallenge) {
   const params = new URLSearchParams({
     client_id: clientId,
     response_type: "code",
@@ -9044,10 +9117,22 @@ function buildSpotifyAuthorizeUrl(clientId, state, purpose = "full") {
     state,
     show_dialog: "true"
   });
+  if (codeChallenge) {
+    params.set("code_challenge_method", "S256");
+    params.set("code_challenge", codeChallenge);
+  }
   return `${SPOTIFY_AUTHORIZE_URL}?${params.toString()}`;
 }
 async function exchangeSpotifyCodeForSession(params) {
   const fetchFn = params.fetchFn ?? fetch;
+  const form = new URLSearchParams({
+    grant_type: "authorization_code",
+    code: params.code,
+    redirect_uri: getSpotifyRedirectUri()
+  });
+  if (params.codeVerifier) {
+    form.set("code_verifier", params.codeVerifier);
+  }
   const tokenResp = await fetchFn(SPOTIFY_TOKEN_URL2, {
     method: "POST",
     headers: {
@@ -9055,11 +9140,7 @@ async function exchangeSpotifyCodeForSession(params) {
       "Content-Type": "application/x-www-form-urlencoded",
       Accept: "application/json"
     },
-    body: new URLSearchParams({
-      grant_type: "authorization_code",
-      code: params.code,
-      redirect_uri: getSpotifyRedirectUri()
-    })
+    body: form
   });
   const tokenData = await tokenResp.json().catch(() => null);
   if (!tokenResp.ok || !tokenData?.access_token) {
@@ -9097,14 +9178,14 @@ async function exchangeSpotifyCodeForSession(params) {
   }
   const now = Date.now();
   const expiresInSec = Math.max(120, tokenData.expires_in ?? 3600);
-  const sessionId = crypto.randomBytes(32).toString("hex");
+  const sessionId = crypto2.randomBytes(32).toString("hex");
   const entry = {
     sessionId,
     accessToken: tokenData.access_token,
-    refreshToken: tokenData.refresh_token ?? null,
+    encryptedRefreshToken: tokenData.refresh_token ? encryptOAuthToken(tokenData.refresh_token) : null,
     accessTokenExpiresAtMs: now + expiresInSec * 1e3,
     sessionExpiresAtMs: now + SESSION_TTL_MS,
-    scope: tokenData.scope ?? SPOTIFY_SCOPES,
+    scope: tokenData.scope ?? SPOTIFY_IMPORT_SCOPES,
     user
   };
   saveSpotifySession(entry);
@@ -9193,7 +9274,7 @@ function getGoogleStateCookieOptions() {
   };
 }
 function sha256Hex2(value) {
-  return crypto2.createHash("sha256").update(value, "utf8").digest("hex");
+  return crypto3.createHash("sha256").update(value, "utf8").digest("hex");
 }
 function createGoogleOAuthState() {
   const now = Date.now();
@@ -9205,23 +9286,30 @@ function createGoogleOAuthState() {
     if (!oldestKey) break;
     pendingStates2.delete(oldestKey);
   }
-  const state = crypto2.randomBytes(32).toString("hex");
-  const nonce = crypto2.randomBytes(32).toString("hex");
+  const state = crypto3.randomBytes(32).toString("hex");
+  const nonce = crypto3.randomBytes(32).toString("hex");
+  const { codeVerifier, codeChallenge } = createPkcePair();
   pendingStates2.set(state, {
     nonceHash: sha256Hex2(nonce),
+    codeVerifier,
     expiresAt: now + STATE_TTL_MS2
   });
-  return { state, nonce };
+  return { state, nonce, codeVerifier, codeChallenge };
 }
-function consumeGoogleOAuthState(incomingState, cookieNonce) {
-  if (!incomingState || !cookieNonce) return false;
+function consumeGoogleOAuthStateEntry(incomingState, cookieNonce) {
+  if (!incomingState || !cookieNonce) return { valid: false };
   const entry = pendingStates2.get(incomingState);
-  if (!entry) return false;
+  if (!entry) return { valid: false };
   pendingStates2.delete(incomingState);
-  if (entry.expiresAt <= Date.now()) return false;
+  if (entry.expiresAt <= Date.now()) return { valid: false };
   const expectedBuf = Buffer.from(entry.nonceHash, "utf8");
   const actualBuf = Buffer.from(sha256Hex2(cookieNonce), "utf8");
-  return expectedBuf.length === actualBuf.length && crypto2.timingSafeEqual(expectedBuf, actualBuf);
+  const valid = expectedBuf.length === actualBuf.length && crypto3.timingSafeEqual(expectedBuf, actualBuf);
+  return valid ? { valid: true, codeVerifier: entry.codeVerifier } : { valid: false };
+}
+function decryptGoogleRefreshToken(session) {
+  if (!session?.encryptedRefreshToken) return null;
+  return decryptOAuthToken(session.encryptedRefreshToken);
 }
 function saveGoogleSession(entry) {
   const now = Date.now();
@@ -9248,7 +9336,7 @@ function getGoogleSession(sessionId) {
 function deleteGoogleSession(sessionId) {
   if (sessionId) googleSessions.delete(sessionId);
 }
-function buildGoogleAuthorizeUrl(clientId, state) {
+function buildGoogleAuthorizeUrl(clientId, state, codeChallenge) {
   const params = new URLSearchParams({
     client_id: clientId,
     redirect_uri: getGoogleRedirectUri(),
@@ -9259,6 +9347,10 @@ function buildGoogleAuthorizeUrl(clientId, state) {
     prompt: "consent",
     state
   });
+  if (codeChallenge) {
+    params.set("code_challenge_method", "S256");
+    params.set("code_challenge", codeChallenge);
+  }
   return `${GOOGLE_AUTHORIZE_URL}?${params.toString()}`;
 }
 async function getValidGoogleSession(sessionId, fetchFn = fetch) {
@@ -9267,7 +9359,8 @@ async function getValidGoogleSession(sessionId, fetchFn = fetch) {
   if (Date.now() < session.accessTokenExpiresAtMs - 6e4) {
     return session;
   }
-  if (!session.refreshToken) {
+  const refreshToken = decryptGoogleRefreshToken(session);
+  if (!refreshToken) {
     if (Date.now() >= session.accessTokenExpiresAtMs) {
       googleSessions.delete(session.sessionId);
       return null;
@@ -9290,7 +9383,7 @@ async function getValidGoogleSession(sessionId, fetchFn = fetch) {
         client_id: clientId,
         client_secret: clientSecret,
         grant_type: "refresh_token",
-        refresh_token: session.refreshToken
+        refresh_token: refreshToken
       })
     });
     if (!response.ok) {
@@ -9308,7 +9401,7 @@ async function getValidGoogleSession(sessionId, fetchFn = fetch) {
     const updated = {
       ...session,
       accessToken: tokenData.access_token,
-      refreshToken: tokenData.refresh_token ?? session.refreshToken,
+      encryptedRefreshToken: tokenData.refresh_token ? encryptOAuthToken(tokenData.refresh_token) : session.encryptedRefreshToken,
       accessTokenExpiresAtMs: Date.now() + expiresInSec * 1e3,
       scope: tokenData.scope ?? session.scope
     };
@@ -9320,19 +9413,23 @@ async function getValidGoogleSession(sessionId, fetchFn = fetch) {
 }
 async function exchangeGoogleCodeForSession(params) {
   const fetchFn = params.fetchFn ?? fetch;
+  const form = new URLSearchParams({
+    code: params.code,
+    client_id: params.clientId,
+    client_secret: params.clientSecret,
+    redirect_uri: getGoogleRedirectUri(),
+    grant_type: "authorization_code"
+  });
+  if (params.codeVerifier) {
+    form.set("code_verifier", params.codeVerifier);
+  }
   const tokenResp = await fetchFn(GOOGLE_TOKEN_URL, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
       Accept: "application/json"
     },
-    body: new URLSearchParams({
-      code: params.code,
-      client_id: params.clientId,
-      client_secret: params.clientSecret,
-      redirect_uri: getGoogleRedirectUri(),
-      grant_type: "authorization_code"
-    })
+    body: form
   });
   const tokenData = await tokenResp.json().catch(() => null);
   if (!tokenResp.ok || !tokenData?.access_token) {
@@ -9374,11 +9471,11 @@ async function exchangeGoogleCodeForSession(params) {
   }
   const now = Date.now();
   const expiresInSec = Math.max(120, tokenData.expires_in ?? 3600);
-  const sessionId = crypto2.randomBytes(32).toString("hex");
+  const sessionId = crypto3.randomBytes(32).toString("hex");
   const entry = {
     sessionId,
     accessToken: tokenData.access_token,
-    refreshToken: tokenData.refresh_token ?? null,
+    encryptedRefreshToken: tokenData.refresh_token ? encryptOAuthToken(tokenData.refresh_token) : null,
     accessTokenExpiresAtMs: now + expiresInSec * 1e3,
     sessionExpiresAtMs: now + SESSION_TTL_MS,
     scope: tokenData.scope ?? GOOGLE_YOUTUBE_SCOPES,
@@ -9606,7 +9703,8 @@ function createApiApp(options = {}) {
     const state = typeof req.query["state"] === "string" ? req.query["state"] : void 0;
     const stateNonce = req.cookies?.[STATE_COOKIE_NAME];
     res.clearCookie(STATE_COOKIE_NAME, getStateCookieOptions());
-    if (oauthError || !code || !consumeOAuthState(state, stateNonce)) {
+    const stateEntry = consumeOAuthStateEntry(state, stateNonce);
+    if (oauthError || !code || !stateEntry.valid) {
       res.status(400).type("html").send(
         renderOAuthCallbackHtml(
           false,
@@ -9631,6 +9729,7 @@ function createApiApp(options = {}) {
         code,
         clientId,
         clientSecret,
+        codeVerifier: stateEntry.codeVerifier,
         fetchFn: oauthFetchFn
       });
       res.cookie(SESSION_COOKIE_NAME, session.sessionId, {
@@ -9657,7 +9756,8 @@ function createApiApp(options = {}) {
     const state = typeof req.query["state"] === "string" ? req.query["state"] : void 0;
     const stateNonce = req.cookies?.[GOOGLE_STATE_COOKIE_NAME];
     res.clearCookie(GOOGLE_STATE_COOKIE_NAME, getGoogleStateCookieOptions());
-    if (oauthError || !code || !consumeGoogleOAuthState(state, stateNonce)) {
+    const stateEntry = consumeGoogleOAuthStateEntry(state, stateNonce);
+    if (oauthError || !code || !stateEntry.valid) {
       res.status(400).type("html").send(
         renderGoogleOAuthCallbackHtml(
           false,
@@ -9682,6 +9782,7 @@ function createApiApp(options = {}) {
         code,
         clientId,
         clientSecret,
+        codeVerifier: stateEntry.codeVerifier,
         fetchFn: oauthFetchFn
       });
       res.cookie(GOOGLE_SESSION_COOKIE_NAME, session.sessionId, {
@@ -9757,13 +9858,13 @@ function createApiApp(options = {}) {
         return;
       }
       const purposeParam = typeof req.query.purpose === "string" && req.query.purpose.trim().toLowerCase() === "import" ? "import" : "full";
-      const { state, nonce } = createOAuthState();
+      const { state, nonce, codeChallenge } = createOAuthState();
       res.cookie(STATE_COOKIE_NAME, nonce, {
         ...getStateCookieOptions(),
         maxAge: 10 * 60 * 1e3
       });
       res.json({
-        url: buildSpotifyAuthorizeUrl(clientId, state, purposeParam),
+        url: buildSpotifyAuthorizeUrl(clientId, state, purposeParam, codeChallenge),
         callbackUrl: getSpotifyRedirectUri()
       });
     }
@@ -9781,6 +9882,7 @@ function createApiApp(options = {}) {
         connected: Boolean(session),
         configured,
         callbackUrl: getSpotifyRedirectUri(),
+        scopes: session ? session.scope.split(/\s+/).filter(Boolean) : [],
         user: session ? session.user : null
       });
     }
@@ -9966,7 +10068,7 @@ function createApiApp(options = {}) {
           session.accessToken,
           limit,
           void 0,
-          { fetchAll, offset, maxItems: 200 }
+          { fetchAll, offset, maxItems: 500 }
         );
         res.json({ playlists, user: session.user, total: playlists.length });
       } catch (error) {
@@ -10066,13 +10168,13 @@ function createApiApp(options = {}) {
         });
         return;
       }
-      const { state, nonce } = createGoogleOAuthState();
+      const { state, nonce, codeChallenge } = createGoogleOAuthState();
       res.cookie(GOOGLE_STATE_COOKIE_NAME, nonce, {
         ...getGoogleStateCookieOptions(),
         maxAge: 10 * 60 * 1e3
       });
       res.json({
-        url: buildGoogleAuthorizeUrl(clientId, state),
+        url: buildGoogleAuthorizeUrl(clientId, state, codeChallenge),
         callbackUrl: getGoogleRedirectUri()
       });
     }
@@ -10090,6 +10192,7 @@ function createApiApp(options = {}) {
         connected: Boolean(session),
         configured,
         callbackUrl: getGoogleRedirectUri(),
+        scopes: session ? session.scope.split(/\s+/).filter(Boolean) : [],
         user: session ? session.user : null
       });
     }
@@ -10111,7 +10214,7 @@ function createApiApp(options = {}) {
       const session = await getValidGoogleSession(sid, oauthFetchFn);
       if (session) {
         await revokeGoogleToken(
-          session.refreshToken ?? session.accessToken,
+          decryptGoogleRefreshToken(session) ?? session.accessToken,
           oauthFetchFn
         );
       }

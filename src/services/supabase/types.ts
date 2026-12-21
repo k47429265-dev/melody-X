@@ -258,3 +258,65 @@ export interface GuestMigrationResult {
   readonly skippedDuplicates: number;
   readonly failures: readonly string[];
 }
+
+export interface ConnectedMusicAccountRow {
+  readonly id: string;
+  readonly user_id: string;
+  readonly provider: 'spotify' | 'youtube';
+  readonly provider_account_id: string;
+  readonly display_name: string;
+  readonly handle: string | null;
+  readonly avatar_url: string | null;
+  readonly account_tier: string | null;
+  readonly granted_scopes: readonly string[];
+  readonly status: 'connected' | 'expired' | 'revoked' | 'disconnected';
+  readonly connected_at: string;
+  readonly last_synced_at: string | null;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+export interface ImportedPlaylistRow {
+  readonly id: string;
+  readonly user_id: string;
+  readonly playlist_id: string;
+  readonly source: 'spotify' | 'youtube';
+  readonly source_playlist_id: string;
+  readonly source_name: string;
+  readonly source_description: string | null;
+  readonly source_artwork_url: string | null;
+  readonly source_owner_name: string | null;
+  readonly source_url: string | null;
+  readonly track_count: number;
+  readonly matched_count: number;
+  readonly needs_review_count: number;
+  readonly unmatched_count: number;
+  readonly duplicate_count: number;
+  readonly unavailable_count: number;
+  readonly import_status: 'completed' | 'partial' | 'in_progress' | 'failed';
+  readonly last_synced_at: string;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+export interface ProviderImportHistoryRow {
+  readonly id: string;
+  readonly user_id: string;
+  readonly playlist_id: string | null;
+  readonly source: 'spotify' | 'youtube';
+  readonly source_playlist_id: string;
+  readonly source_playlist_name: string;
+  readonly action: 'imported' | 'updated' | 'skipped' | 'failed';
+  readonly status: 'completed' | 'partial' | 'skipped' | 'failed' | 'cancelled';
+  readonly total_tracks: number;
+  readonly matched_count: number;
+  readonly needs_review_count: number;
+  readonly unmatched_count: number;
+  readonly duplicate_count: number;
+  readonly unavailable_count: number;
+  readonly error_message: string | null;
+  readonly started_at: string;
+  readonly completed_at: string | null;
+  readonly created_at: string;
+}
+

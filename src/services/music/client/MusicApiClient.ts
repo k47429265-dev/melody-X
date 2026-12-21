@@ -582,6 +582,7 @@ export const musicApiClient = {
     readonly connected: boolean;
     readonly configured: boolean;
     readonly callbackUrl: string;
+    readonly scopes?: readonly string[];
     readonly user: {
       readonly id: string;
       readonly displayName: string;
@@ -752,6 +753,7 @@ export const musicApiClient = {
     readonly connected: boolean;
     readonly configured: boolean;
     readonly callbackUrl: string;
+    readonly scopes?: readonly string[];
     readonly user: {
       readonly id: string;
       readonly displayName: string;

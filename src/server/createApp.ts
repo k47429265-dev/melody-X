@@ -49,7 +49,7 @@ import {
 } from '../services/music/providers/youtube/YouTubePlaylistClient.ts';
 import {
   buildGoogleAuthorizeUrl,
-  consumeGoogleOAuthState,
+  consumeGoogleOAuthStateEntry,
   createGoogleOAuthState,
   deleteGoogleSession,
   exchangeGoogleCodeForSession,
@@ -62,10 +62,11 @@ import {
   GOOGLE_STATE_COOKIE_NAME,
   renderGoogleOAuthCallbackHtml,
   revokeGoogleToken,
+  decryptGoogleRefreshToken,
 } from './googleOAuth.ts';
 import {
   buildSpotifyAuthorizeUrl,
-  consumeOAuthState,
+  consumeOAuthStateEntry,
   createOAuthState,
   deleteSpotifySession,
   exchangeSpotifyCodeForSession,
@@ -347,7 +348,8 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
 
     res.clearCookie(STATE_COOKIE_NAME, getStateCookieOptions());
 
-    if (oauthError || !code || !consumeOAuthState(state, stateNonce)) {
+    const stateEntry = consumeOAuthStateEntry(state, stateNonce);
+    if (oauthError || !code || !stateEntry.valid) {
       res
         .status(400)
         .type('html')
@@ -380,6 +382,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         code,
         clientId,
         clientSecret,
+        codeVerifier: stateEntry.codeVerifier,
         fetchFn: oauthFetchFn,
       });
 
@@ -415,7 +418,8 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
 
     res.clearCookie(GOOGLE_STATE_COOKIE_NAME, getGoogleStateCookieOptions());
 
-    if (oauthError || !code || !consumeGoogleOAuthState(state, stateNonce)) {
+    const stateEntry = consumeGoogleOAuthStateEntry(state, stateNonce);
+    if (oauthError || !code || !stateEntry.valid) {
       res
         .status(400)
         .type('html')
@@ -448,6 +452,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         code,
         clientId,
         clientSecret,
+        codeVerifier: stateEntry.codeVerifier,
         fetchFn: oauthFetchFn,
       });
 
@@ -548,14 +553,14 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           ? 'import'
           : 'full';
 
-      const { state, nonce } = createOAuthState();
+      const { state, nonce, codeChallenge } = createOAuthState();
       res.cookie(STATE_COOKIE_NAME, nonce, {
         ...getStateCookieOptions(),
         maxAge: 10 * 60 * 1000,
       });
 
       res.json({
-        url: buildSpotifyAuthorizeUrl(clientId, state, purposeParam),
+        url: buildSpotifyAuthorizeUrl(clientId, state, purposeParam, codeChallenge),
         callbackUrl: getSpotifyRedirectUri(),
       });
     },
@@ -576,6 +581,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         connected: Boolean(session),
         configured,
         callbackUrl: getSpotifyRedirectUri(),
+        scopes: session ? session.scope.split(/\s+/).filter(Boolean) : [],
         user: session ? session.user : null,
       });
     },
@@ -790,7 +796,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           session.accessToken,
           limit,
           undefined,
-          { fetchAll, offset, maxItems: 200 },
+          { fetchAll, offset, maxItems: 500 },
         );
         res.json({ playlists, user: session.user, total: playlists.length });
       } catch (error) {
@@ -899,14 +905,14 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         return;
       }
 
-      const { state, nonce } = createGoogleOAuthState();
+      const { state, nonce, codeChallenge } = createGoogleOAuthState();
       res.cookie(GOOGLE_STATE_COOKIE_NAME, nonce, {
         ...getGoogleStateCookieOptions(),
         maxAge: 10 * 60 * 1000,
       });
 
       res.json({
-        url: buildGoogleAuthorizeUrl(clientId, state),
+        url: buildGoogleAuthorizeUrl(clientId, state, codeChallenge),
         callbackUrl: getGoogleRedirectUri(),
       });
     },
@@ -927,6 +933,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         connected: Boolean(session),
         configured,
         callbackUrl: getGoogleRedirectUri(),
+        scopes: session ? session.scope.split(/\s+/).filter(Boolean) : [],
         user: session ? session.user : null,
       });
     },
@@ -949,7 +956,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       const session = await getValidGoogleSession(sid, oauthFetchFn);
       if (session) {
         await revokeGoogleToken(
-          session.refreshToken ?? session.accessToken,
+          decryptGoogleRefreshToken(session) ?? session.accessToken,
           oauthFetchFn,
         );
       }
