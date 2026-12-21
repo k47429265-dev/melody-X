@@ -757,6 +757,24 @@ export function mergeMatchingUnifiedTracks(
     (a, b) => scorePlaybackSourcePriority(b) - scorePlaybackSourcePriority(a),
   );
 
+  const mergedMetadata: Record<string, unknown> = {
+    ...secondary.metadata,
+    ...primary.metadata,
+  };
+  const numericMaxFields = ['playCount', 'plays', 'favoriteCount', 'viewCount', 'popularity'] as const;
+  for (const field of numericMaxFields) {
+    const pVal = typeof primary.metadata?.[field] === 'number' ? (primary.metadata[field] as number) : null;
+    const sVal = typeof secondary.metadata?.[field] === 'number' ? (secondary.metadata[field] as number) : null;
+    if (pVal !== null && sVal !== null) {
+      mergedMetadata[field] = Math.max(pVal, sVal);
+    } else if (pVal === null && sVal !== null) {
+      mergedMetadata[field] = sVal;
+    }
+  }
+  if (primary.metadata?.isVerified === true || secondary.metadata?.isVerified === true) {
+    mergedMetadata.isVerified = true;
+  }
+
   return {
     ...primary,
     canonicalId,
@@ -769,6 +787,7 @@ export function mergeMatchingUnifiedTracks(
     genre: primary.genre ?? secondary.genre,
     explicit: primary.explicit || secondary.explicit,
     rights: primary.rights ?? secondary.rights,
+    metadata: mergedMetadata,
     alternateSources: orderedAlternates,
   };
 }

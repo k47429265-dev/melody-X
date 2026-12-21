@@ -3,8 +3,6 @@ import {
   AlertTriangle,
   Clock,
   Loader2,
-  Pause,
-  Play,
   RefreshCw,
   Search,
   Sparkles,
@@ -20,13 +18,13 @@ import {
   usePreferencesStore,
 } from '../core';
 import { PlaylistCard } from '../components/music/PlaylistCard';
+import { TopResultCard } from '../components/music/TopResultCard';
 import {
   UnifiedAlbumCard,
   UnifiedArtistCard,
   UnifiedTrackRow,
   unifiedTrackToDemoTrack,
 } from '../components/music/UnifiedResultCards';
-import { Artwork } from '../components/ui/Artwork';
 import { EmptyState } from '../components/ui/EmptyState';
 import { LoadingState } from '../components/ui/LoadingState';
 import { SearchBar } from '../components/ui/SearchBar';
@@ -38,6 +36,8 @@ import {
   deduplicateTracks,
 } from '../services/music/core/MusicDeduplicator';
 import {
+  computeTopSearchResult,
+  type SearchPersonalizationContext,
   sortAlbums,
   sortArtists,
   sortTracks,
@@ -159,9 +159,13 @@ export function SearchScreen() {
   const searchScope = useNavigationStore((s) => s.searchScope);
   const setSearchScope = useNavigationStore((s) => s.setSearchScope);
 
+  const openArtist = useNavigationStore((s) => s.openArtist);
+  const openAlbum = useNavigationStore((s) => s.openAlbum);
+
   const recentSearches = useLibraryStore((s) => s.recentSearches);
   const userPlaylists = useLibraryStore((s) => s.userPlaylists);
   const listeningHistory = useLibraryStore((s) => s.listeningHistory);
+  const favoriteTrackIds = useLibraryStore((s) => s.favoriteTrackIds);
   const addRecentSearch = useLibraryStore((s) => s.addRecentSearch);
   const removeRecentSearch = useLibraryStore((s) => s.removeRecentSearch);
   const clearRecentSearches = useLibraryStore((s) => s.clearRecentSearches);
@@ -248,30 +252,66 @@ export function SearchScreen() {
     return list.slice(0, 10);
   }, [listeningHistory]);
 
+  const searchPersonalization = useMemo<SearchPersonalizationContext>(() => {
+    const artistCounts = new Map<string, number>();
+    const genreCounts = new Map<string, number>();
+    const recentIds: string[] = [];
+    for (const entry of listeningHistory.slice(0, 60)) {
+      if (entry.trackId) recentIds.push(entry.trackId);
+      if (entry.artist && !/unknown/i.test(entry.artist)) {
+        artistCounts.set(entry.artist, (artistCounts.get(entry.artist) ?? 0) + 1);
+      }
+      if (entry.genre && !/^(general|other|unknown|music)$/i.test(entry.genre)) {
+        genreCounts.set(entry.genre, (genreCounts.get(entry.genre) ?? 0) + 1);
+      }
+    }
+    return {
+      topArtistNames: [...artistCounts.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 10)
+        .map(([name]) => name),
+      preferredGenres: [...genreCounts.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5)
+        .map(([name]) => name),
+      favoriteTrackIds,
+      recentTrackIds: recentIds,
+      recentSearches,
+    };
+  }, [listeningHistory, favoriteTrackIds, recentSearches]);
+
   // Client-side instant re-sorting using the exact MusicEngine ranking rules.
   const sortedTracks = useMemo(
-    () => sortTracks(tracks, sortBy, effectiveQuery),
-    [tracks, sortBy, effectiveQuery],
+    () => sortTracks(tracks, sortBy, effectiveQuery, undefined, searchPersonalization),
+    [tracks, sortBy, effectiveQuery, searchPersonalization],
   );
   const sortedAlbums = useMemo(
-    () => sortAlbums(albums, sortBy, effectiveQuery),
-    [albums, sortBy, effectiveQuery],
+    () => sortAlbums(albums, sortBy, effectiveQuery, undefined, searchPersonalization),
+    [albums, sortBy, effectiveQuery, searchPersonalization],
   );
   const sortedArtists = useMemo(
-    () => sortArtists(artists, sortBy, effectiveQuery),
-    [artists, sortBy, effectiveQuery],
+    () => sortArtists(artists, sortBy, effectiveQuery, undefined, searchPersonalization),
+    [artists, sortBy, effectiveQuery, searchPersonalization],
   );
 
-  const topResultTrack = useMemo(() => {
-    if (searchScope !== 'all' || sortBy !== 'relevance' || sortedTracks.length === 0) {
+  const topResult = useMemo(() => {
+    if (searchScope !== 'all' || sortBy !== 'relevance' || !effectiveQuery) {
       return null;
     }
-    return sortedTracks[0];
-  }, [searchScope, sortBy, sortedTracks]);
+    return computeTopSearchResult({
+      query: effectiveQuery,
+      tracks: sortedTracks,
+      albums: sortedAlbums,
+      artists: sortedArtists,
+      personalization: searchPersonalization,
+    });
+  }, [searchScope, sortBy, effectiveQuery, sortedTracks, sortedAlbums, sortedArtists, searchPersonalization]);
+
+  const topResultTrack = topResult?.kind === 'track' ? topResult.item : null;
 
   const remainingTracks = useMemo(() => {
     if (!topResultTrack) return sortedTracks;
-    return sortedTracks.slice(1);
+    return sortedTracks.filter((t) => t.id !== topResultTrack.id);
   }, [topResultTrack, sortedTracks]);
 
   const fallbackQueries = useMemo(
@@ -439,27 +479,28 @@ export function SearchScreen() {
     }
   };
 
-  const handlePlayTopResult = () => {
-    if (!topResultTrack) return;
-    persistCurrentSearch();
-    const playableQueue = sortedTracks.map(unifiedTrackToDemoTrack);
-    const topPlayable = playableQueue[0];
-    if (!topPlayable) return;
-    const isSame =
-      currentTrack?.id === topPlayable.id ||
-      (currentTrack?.canonicalId &&
-        topPlayable.canonicalId &&
-        currentTrack.canonicalId === topPlayable.canonicalId);
-    if (isSame) {
-      togglePlayPause();
-    } else {
-      playQueue(playableQueue, 0, { contextLabel: `Search: ${effectiveQuery}` });
+  const topResultQueueTrack = useMemo(() => {
+    if (!topResult) return null;
+    if (topResult.kind === 'track') return topResult.item;
+    if (topResult.kind === 'artist') {
+      const target = topResult.item.name.toLowerCase();
+      return (
+        sortedTracks.find((t) => t.artist.toLowerCase().includes(target)) ??
+        sortedTracks[0] ??
+        null
+      );
     }
-  };
+    const albumTarget = topResult.item.title.toLowerCase();
+    return (
+      sortedTracks.find((t) => (t.album ?? '').toLowerCase().includes(albumTarget)) ??
+      sortedTracks[0] ??
+      null
+    );
+  }, [topResult, sortedTracks]);
 
   const topResultPlayable = useMemo(
-    () => (topResultTrack ? unifiedTrackToDemoTrack(topResultTrack) : null),
-    [topResultTrack],
+    () => (topResultQueueTrack ? unifiedTrackToDemoTrack(topResultQueueTrack) : null),
+    [topResultQueueTrack],
   );
   const isTopResultActive = Boolean(
     topResultPlayable &&
@@ -469,6 +510,51 @@ export function SearchScreen() {
           currentTrack.canonicalId === topResultPlayable.canonicalId)),
   );
   const isTopResultPlaying = isTopResultActive && isPlaying;
+
+  const handlePlayTopResult = () => {
+    if (!topResultQueueTrack) return;
+    persistCurrentSearch();
+    const playableQueue = sortedTracks.map(unifiedTrackToDemoTrack);
+    const startIdx = Math.max(
+      0,
+      sortedTracks.findIndex((t) => t.id === topResultQueueTrack.id),
+    );
+    if (isTopResultActive) {
+      togglePlayPause();
+    } else {
+      playQueue(playableQueue, startIdx, { contextLabel: `Search: ${effectiveQuery}` });
+    }
+  };
+
+  const handleSelectTopResultEntity = () => {
+    if (!topResult) return;
+    persistCurrentSearch();
+    if (topResult.kind === 'artist') {
+      const localArtistId =
+        topResult.item.providerId === 'mock' &&
+        typeof topResult.item.metadata.localArtistId === 'string'
+          ? topResult.item.metadata.localArtistId
+          : null;
+      if (localArtistId) {
+        openArtist(localArtistId);
+      } else {
+        setSearchScope('all');
+        setSearchQuery(topResult.item.name);
+      }
+    } else if (topResult.kind === 'album') {
+      const localAlbumId =
+        topResult.item.providerId === 'mock' &&
+        typeof topResult.item.metadata.localAlbumId === 'string'
+          ? topResult.item.metadata.localAlbumId
+          : null;
+      if (localAlbumId) {
+        openAlbum(localAlbumId);
+      } else {
+        setSearchScope('all');
+        setSearchQuery(`${topResult.item.title} ${topResult.item.artist}`.trim());
+      }
+    }
+  };
 
   const totalResultCount =
     sortedTracks.length + sortedAlbums.length + sortedArtists.length + matchedPlaylists.length;
@@ -756,69 +842,14 @@ export function SearchScreen() {
           ) : (
             <div className="space-y-9">
               {/* Top Result Hero Card (All scope, relevance sort) */}
-              {topResultTrack && (
-                <section className="space-y-3">
-                  <SectionHeader
-                    title="Top Result"
-                    rightSlot={
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent-text)]">
-                        <Sparkles className="h-3 w-3" />
-                        Best match
-                      </span>
-                    }
-                  />
-                  <div className="group flex items-center gap-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-5 transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-elevated)]">
-                    <div className="h-16 w-16 sm:h-20 sm:w-20 shrink-0 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-hover)]">
-                      <Artwork
-                        src={topResultTrack.artworkUrl}
-                        alt={topResultTrack.title}
-                        size="md"
-                        className="h-full w-full"
-                      />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-display text-[19px] sm:text-[22px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-                        {topResultTrack.title}
-                      </p>
-                      <p className="mt-0.5 truncate text-[13px] sm:text-[14px] text-[var(--text-secondary)]">
-                        {topResultTrack.artist}
-                      </p>
-                      <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-[var(--text-muted)]">
-                        <span>Song</span>
-                        {topResultTrack.album && topResultTrack.album !== topResultTrack.title && (
-                          <>
-                            <span aria-hidden="true">•</span>
-                            <span className="truncate max-w-[200px]">{topResultTrack.album}</span>
-                          </>
-                        )}
-                        {topResultTrack.duration !== null && topResultTrack.duration > 0 && (
-                          <>
-                            <span aria-hidden="true">•</span>
-                            <span className="font-mono-tabular">
-                              {formatDuration(topResultTrack.duration)}
-                            </span>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handlePlayTopResult}
-                      aria-label={
-                        isTopResultPlaying
-                          ? `Pause ${topResultTrack.title}`
-                          : `Play ${topResultTrack.title}`
-                      }
-                      className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-ink)] shadow-lg transition-transform hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
-                    >
-                      {isTopResultPlaying ? (
-                        <Pause className="h-5 w-5 fill-current" />
-                      ) : (
-                        <Play className="h-5 w-5 fill-current translate-x-[1px]" />
-                      )}
-                    </button>
-                  </div>
-                </section>
+              {topResult && (
+                <TopResultCard
+                  result={topResult}
+                  isPlaying={isTopResultPlaying}
+                  canPlay={Boolean(topResultQueueTrack)}
+                  onPlay={handlePlayTopResult}
+                  onSelectEntity={handleSelectTopResultEntity}
+                />
               )}
 
               {remainingTracks.length > 0 && (

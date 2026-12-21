@@ -66,8 +66,14 @@ export function buildClientSearchCacheKey(params: {
   sort: UnifiedSearchSort;
   includeMockFallback?: boolean;
 }): string {
+  const normalizedQuery = params.query
+    .toLowerCase()
+    .replace(/[\u2018\u2019\u201C\u201D"']/g, '')
+    .replace(/[\u2013\u2014]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   return JSON.stringify({
-    q: params.query.toLowerCase().replace(/\s+/g, ' ').trim(),
+    q: normalizedQuery,
     t: [...params.types].sort(),
     p: params.providers ? [...params.providers].sort() : [],
     pg: params.page,

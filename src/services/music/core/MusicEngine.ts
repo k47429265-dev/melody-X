@@ -107,10 +107,21 @@ const DERIVATIVE_TERMS = [
   'ringtone',
   'sped up',
   'slowed',
+  'nightcore',
+  'chipmunk',
   '8-bit',
   '8 bit',
+  '8d audio',
+  'bass boosted',
   'dj',
   'instrumental',
+  'parody',
+];
+
+const LYRIC_UPLOAD_TERMS = [
+  'lyric video',
+  'lyrics video',
+  'with lyrics',
 ];
 
 const COVER_SPAM_TERMS = [
@@ -128,7 +139,38 @@ const COVER_SPAM_TERMS = [
   'tribute',
   'workout',
   'cover version',
+  'cover by',
+  'drum cover',
+  'vocal cover',
+  'guitar cover',
+  'piano cover',
+  'acoustic cover',
+  'guitar lesson',
+  'piano lesson',
+  'tutorial',
+  'reaction',
+  'music video reaction',
+  'backing track',
+  'ringtone',
+  '8d audio',
+  'bass boosted',
+  'nightcore',
+  'chipmunk',
+  'parody',
 ];
+
+export interface SearchPersonalizationContext {
+  readonly topArtistNames?: readonly string[];
+  readonly favoriteTrackIds?: ReadonlySet<string> | readonly string[];
+  readonly recentTrackIds?: ReadonlySet<string> | readonly string[];
+  readonly recentSearches?: readonly string[];
+  readonly preferredGenres?: readonly string[];
+}
+
+export type TopSearchResult =
+  | { readonly kind: 'track'; readonly item: UnifiedTrack; readonly score: number }
+  | { readonly kind: 'artist'; readonly item: UnifiedArtist; readonly score: number }
+  | { readonly kind: 'album'; readonly item: UnifiedAlbum; readonly score: number };
 
 export function normalizeSearchText(value: string | null | undefined): string {
   if (!value) return '';
@@ -138,6 +180,25 @@ export function normalizeSearchText(value: string | null | undefined): string {
     .replace(/[\u0300-\u036f]/g, '')
     .normalize('NFC')
     .replace(/[^\p{L}\p{N}\p{M}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Normalizes a raw user search query before caching or dispatching to providers.
+ * Preserves non-Latin scripts while harmonizing whitespace, smart quotes, dashes,
+ * ampersands, and featuring connectors.
+ */
+export function normalizeQueryForSearch(value: string | null | undefined): string {
+  if (!value) return '';
+  return value
+    .trim()
+    .replace(/[\u201C\u201D"]/g, '')
+    .replace(/^[\s'\u2018\u2019]+|[\s'\u2018\u2019]+$/g, '')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u2013\u2014]+/g, ' ')
+    .replace(/\s*&\s*/g, ' and ')
+    .replace(/\b(?:ft|feat|featuring)\.?\s+/gi, 'feat ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -152,8 +213,186 @@ function stripTitleSuffixes(value: string | null | undefined): string {
     value
       .replace(/\s*\([^)]*\)/g, ' ')
       .replace(/\s*\[[^\]]*\]/g, ' ')
-      .replace(/\s*-\s*(?:single|ep|deluxe(?:\s+edition)?)$/i, ' '),
+      .replace(/\s*-\s*(?:single|ep|deluxe(?:\s+edition)?|remaster(?:ed)?(?:\s+\d{4})?)$/i, ' '),
   );
+}
+
+/**
+ * Extracts a strictly bounded (0..48) popularity & verified signal from real
+ * provider metadata so popular originals break ties among equal exact matches
+ * without ever overriding an explicit exact artist or title+artist match.
+ */
+export function extractTrackPopularityScore(track: UnifiedTrack): number {
+  const meta = track.metadata;
+  if (!meta) return 0;
+
+  let score = 0;
+
+  const playCount =
+    typeof meta.playCount === 'number' && Number.isFinite(meta.playCount)
+      ? meta.playCount
+      : typeof meta.plays === 'number' && Number.isFinite(meta.plays)
+        ? meta.plays
+        : null;
+  if (playCount !== null && playCount > 0) {
+    // 1K -> ~15, 100K -> ~25, 10M -> ~35, 1B -> ~45 (clamped to 42)
+    score = Math.max(score, Math.min(42, Math.round(Math.log10(playCount + 1) * 5)));
+  }
+
+  if (typeof meta.viewCount === 'number' && Number.isFinite(meta.viewCount) && meta.viewCount > 0) {
+    score = Math.max(score, Math.min(38, Math.round(Math.log10(meta.viewCount + 1) * 4.5)));
+  }
+
+  if (typeof meta.popularity === 'number' && Number.isFinite(meta.popularity) && meta.popularity > 0) {
+    score = Math.max(score, Math.min(40, Math.round((meta.popularity / 100) * 40)));
+  }
+
+  if (
+    typeof meta.favoriteCount === 'number' &&
+    Number.isFinite(meta.favoriteCount) &&
+    meta.favoriteCount > 0
+  ) {
+    score = Math.max(score, Math.min(30, Math.round(Math.log10(meta.favoriteCount + 1) * 4.5)));
+  }
+
+  if (meta.isVerified === true) {
+    score += 6;
+  }
+
+  return Math.min(48, score);
+}
+
+export function extractArtistPopularityScore(artist: UnifiedArtist): number {
+  const meta = artist.metadata;
+  if (!meta) return 0;
+
+  let score = 0;
+  if (
+    typeof meta.followerCount === 'number' &&
+    Number.isFinite(meta.followerCount) &&
+    meta.followerCount > 0
+  ) {
+    score = Math.max(score, Math.min(34, Math.round(Math.log10(meta.followerCount + 1) * 4.8)));
+  }
+  if (typeof meta.playCount === 'number' && Number.isFinite(meta.playCount) && meta.playCount > 0) {
+    score = Math.max(score, Math.min(32, Math.round(Math.log10(meta.playCount + 1) * 4)));
+  }
+  if (typeof meta.popularity === 'number' && Number.isFinite(meta.popularity) && meta.popularity > 0) {
+    score = Math.max(score, Math.min(34, Math.round((meta.popularity / 100) * 34)));
+  }
+  if (meta.isVerified === true) {
+    score += 6;
+  }
+  return Math.min(40, score);
+}
+
+function toNormalizedSet(input: ReadonlySet<string> | readonly string[] | undefined): Set<string> {
+  const out = new Set<string>();
+  if (!input) return out;
+  for (const item of input) {
+    if (typeof item === 'string' && item.trim()) {
+      out.add(item.trim().toLowerCase());
+    }
+  }
+  return out;
+}
+
+function computePersonalizationBoostForTrack(
+  track: UnifiedTrack,
+  parsed: ParsedQuery,
+  personalization?: SearchPersonalizationContext,
+): number {
+  if (!personalization) return 0;
+  let boost = 0;
+
+  const favoriteIds = toNormalizedSet(personalization.favoriteTrackIds);
+  const recentIds = toNormalizedSet(personalization.recentTrackIds);
+  const trackIdLower = track.id.toLowerCase();
+  const canonicalLower = track.canonicalId?.toLowerCase();
+
+  if (favoriteIds.has(trackIdLower) || (canonicalLower && favoriteIds.has(canonicalLower))) {
+    boost += 14;
+  } else if (recentIds.has(trackIdLower) || (canonicalLower && recentIds.has(canonicalLower))) {
+    boost += 6;
+  }
+
+  const artistNorm = normalizeSearchText(track.artist);
+  if (artistNorm && personalization.topArtistNames && personalization.topArtistNames.length > 0) {
+    const matchesTopArtist = personalization.topArtistNames.some((name) => {
+      const n = normalizeSearchText(name);
+      return n.length >= 2 && (artistNorm === n || artistNorm.includes(n));
+    });
+    if (matchesTopArtist) boost += 12;
+  }
+
+  const genreNorm = normalizeSearchText(track.genre);
+  if (genreNorm && personalization.preferredGenres && personalization.preferredGenres.length > 0) {
+    const matchesGenre = personalization.preferredGenres.some((g) => {
+      const n = normalizeSearchText(g);
+      return n.length >= 2 && genreNorm.includes(n);
+    });
+    if (matchesGenre) boost += 4;
+  }
+
+  if (personalization.recentSearches && personalization.recentSearches.length > 0 && parsed.normalized) {
+    const exactRecent = personalization.recentSearches.some(
+      (s) => normalizeSearchText(s) === parsed.normalized,
+    );
+    if (exactRecent && (normalizeSearchText(track.title) === parsed.normalized || artistNorm === parsed.normalized)) {
+      boost += 4;
+    }
+  }
+
+  // Strictly bounded so personalization can never override explicit search intent.
+  return Math.min(32, boost);
+}
+
+function computePersonalizationBoostForArtist(
+  artist: UnifiedArtist,
+  personalization?: SearchPersonalizationContext,
+): number {
+  if (!personalization) return 0;
+  let boost = 0;
+  const nameNorm = normalizeSearchText(artist.name);
+  if (nameNorm && personalization.topArtistNames && personalization.topArtistNames.length > 0) {
+    if (
+      personalization.topArtistNames.some((name) => {
+        const n = normalizeSearchText(name);
+        return n.length >= 2 && (nameNorm === n || nameNorm.includes(n));
+      })
+    ) {
+      boost += 18;
+    }
+  }
+  if (artist.genres.length > 0 && personalization.preferredGenres?.length) {
+    const lowerPreferred = new Set(
+      personalization.preferredGenres.map((g) => normalizeSearchText(g)).filter(Boolean),
+    );
+    if (artist.genres.some((g) => lowerPreferred.has(normalizeSearchText(g)))) {
+      boost += 6;
+    }
+  }
+  return Math.min(24, boost);
+}
+
+function computePersonalizationBoostForAlbum(
+  album: UnifiedAlbum,
+  personalization?: SearchPersonalizationContext,
+): number {
+  if (!personalization) return 0;
+  let boost = 0;
+  const artistNorm = normalizeSearchText(album.artist);
+  if (artistNorm && personalization.topArtistNames?.length) {
+    if (
+      personalization.topArtistNames.some((name) => {
+        const n = normalizeSearchText(name);
+        return n.length >= 2 && (artistNorm === n || artistNorm.includes(n));
+      })
+    ) {
+      boost += 14;
+    }
+  }
+  return Math.min(20, boost);
 }
 
 /**
@@ -204,25 +443,46 @@ function getMaxFuzzyDistance(token: string): number {
   return 0;
 }
 
+const CONNECTOR_TOKENS = new Set(['by', 'ft', 'feat', 'featuring']);
+
 interface ParsedQuery {
   readonly normalized: string;
+  readonly normalizedNoConnectors: string;
   readonly compact: string;
   readonly tokens: readonly string[];
   readonly meaningfulTokens: readonly string[];
+  readonly bySplit: { readonly left: string; readonly right: string } | null;
   readonly shouldFilterUnrelated: boolean;
 }
 
 export function parseQueryForRelevance(query: string): ParsedQuery {
-  const normalized = normalizeSearchText(query);
+  const cleaned = normalizeQueryForSearch(query);
+  const normalized = normalizeSearchText(cleaned);
   const compact = compactSearchText(normalized);
   const tokens = normalized ? normalized.split(' ').filter(Boolean) : [];
-  const filtered = tokens.filter((t) => t.length > 1 && !RELEVANCE_STOPWORDS.has(t));
+  const noConnectorTokens = tokens.filter((t) => !CONNECTOR_TOKENS.has(t));
+  const normalizedNoConnectors = (noConnectorTokens.length > 0 ? noConnectorTokens : tokens).join(' ');
+
+  const byMatch = cleaned.match(/^(.+?)\s+\bby\b\s+(.+)$/i);
+  const bySplit =
+    byMatch && byMatch[1].trim() && byMatch[2].trim()
+      ? {
+          left: normalizeSearchText(byMatch[1]),
+          right: normalizeSearchText(byMatch[2]),
+        }
+      : null;
+
+  const filtered = tokens.filter(
+    (t) => t.length > 1 && !RELEVANCE_STOPWORDS.has(t) && !CONNECTOR_TOKENS.has(t),
+  );
   const meaningfulTokens = filtered.length > 0 ? filtered : tokens;
   return {
     normalized,
+    normalizedNoConnectors,
     compact,
     tokens,
     meaningfulTokens,
+    bySplit,
     shouldFilterUnrelated: meaningfulTokens.some((t) => t.length >= 2),
   };
 }
@@ -352,13 +612,127 @@ function scoreFieldMatch(
   };
 }
 
+function evaluateCombinedTitleArtistMatch(
+  titleNorm: string,
+  titleBase: string,
+  artistNorm: string,
+  parsed: ParsedQuery,
+): { bonus: number; isExactCombined: boolean; matchedArtistAndTitle: boolean } {
+  if (!titleNorm || !artistNorm || parsed.meaningfulTokens.length < 2) {
+    return { bonus: 0, isExactCombined: false, matchedArtistAndTitle: false };
+  }
+
+  // Handle explicit "Song by Artist" syntax
+  if (parsed.bySplit) {
+    const { left, right } = parsed.bySplit;
+    const exactTitleArtist = titleNorm === left && artistNorm === right;
+    const baseTitleExactArtist = titleBase === left && artistNorm === right;
+    const titleMatchesAndArtistIncludes =
+      (titleNorm === left || titleBase === left) && artistNorm.includes(right);
+    if (exactTitleArtist) {
+      return { bonus: 640, isExactCombined: true, matchedArtistAndTitle: true };
+    }
+    if (baseTitleExactArtist) {
+      return { bonus: 590, isExactCombined: true, matchedArtistAndTitle: true };
+    }
+    if (titleMatchesAndArtistIncludes) {
+      return { bonus: 440, isExactCombined: false, matchedArtistAndTitle: true };
+    }
+  }
+
+  const qNoConn = parsed.normalizedNoConnectors;
+  const artistSegments = artistNorm
+    .split(/\s+(?:and|feat|ft|with)\s+/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const artistExactCandidates = new Set([artistNorm, ...artistSegments]);
+
+  // Exact combined in either order: "Believer Imagine Dragons" OR "Imagine Dragons Believer"
+  for (const candArtist of artistExactCandidates) {
+    if (
+      qNoConn === `${titleNorm} ${candArtist}` ||
+      qNoConn === `${candArtist} ${titleNorm}` ||
+      parsed.normalized === `${titleNorm} ${candArtist}` ||
+      parsed.normalized === `${candArtist} ${titleNorm}`
+    ) {
+      return { bonus: 640, isExactCombined: true, matchedArtistAndTitle: true };
+    }
+    if (
+      titleBase &&
+      (qNoConn === `${titleBase} ${candArtist}` ||
+        qNoConn === `${candArtist} ${titleBase}` ||
+        parsed.normalized === `${titleBase} ${candArtist}` ||
+        parsed.normalized === `${candArtist} ${titleBase}`)
+    ) {
+      return { bonus: 590, isExactCombined: true, matchedArtistAndTitle: true };
+    }
+  }
+
+  // Exact title prefix/suffix + remaining query tokens match artist cleanly
+  const titleStartsMatch =
+    qNoConn.startsWith(`${titleBase || titleNorm} `) && (titleBase || titleNorm).length >= 2;
+  const titleEndsMatch =
+    qNoConn.endsWith(` ${titleBase || titleNorm}`) && (titleBase || titleNorm).length >= 2;
+  if (titleStartsMatch || titleEndsMatch) {
+    const activeTitle = titleBase || titleNorm;
+    const remainder = titleStartsMatch
+      ? qNoConn.slice(activeTitle.length).trim()
+      : qNoConn.slice(0, qNoConn.length - activeTitle.length).trim();
+    if (remainder.length >= 2) {
+      if (artistExactCandidates.has(remainder)) {
+        return { bonus: 580, isExactCombined: true, matchedArtistAndTitle: true };
+      }
+      if (artistNorm.includes(remainder)) {
+        return { bonus: 420, isExactCombined: false, matchedArtistAndTitle: true };
+      }
+      const remTokens = remainder.split(' ').filter((t) => t.length > 1 && !RELEVANCE_STOPWORDS.has(t));
+      const remMatch = evaluateTokenMatches(artistNorm, remTokens);
+      if (remTokens.length > 0 && remMatch.totalHits === remTokens.length) {
+        return {
+          bonus: remMatch.exactHits === remTokens.length ? 360 : 250,
+          isExactCombined: false,
+          matchedArtistAndTitle: true,
+        };
+      }
+    }
+  }
+
+  // General split across title + artist where both fields contribute meaningfully
+  const titleTokens = evaluateTokenMatches(titleNorm, parsed.meaningfulTokens);
+  const artistTokens = evaluateTokenMatches(artistNorm, parsed.meaningfulTokens);
+  if (titleTokens.totalHits > 0 && artistTokens.totalHits > 0) {
+    const combinedEval = evaluateTokenMatches(
+      `${titleNorm} ${artistNorm}`.trim(),
+      parsed.meaningfulTokens,
+    );
+    if (combinedEval.totalHits === parsed.meaningfulTokens.length) {
+      return {
+        bonus: combinedEval.exactHits === parsed.meaningfulTokens.length ? 310 : 200,
+        isExactCombined: false,
+        matchedArtistAndTitle: true,
+      };
+    }
+    if (combinedEval.totalHits > 1) {
+      return {
+        bonus: Math.round(combinedEval.weightedHits * 24),
+        isExactCombined: false,
+        matchedArtistAndTitle: true,
+      };
+    }
+  }
+
+  return { bonus: 0, isExactCombined: false, matchedArtistAndTitle: false };
+}
+
 export function computeTrackRelevanceScore(
   track: UnifiedTrack,
   parsed: ParsedQuery,
   providerRank = 99,
+  personalization?: SearchPersonalizationContext,
 ): number {
   const titleEval = scoreFieldMatch(track.title, parsed);
   const titleNorm = normalizeSearchText(track.title);
+  const titleBase = stripTitleSuffixes(track.title);
   const artistNorm = normalizeSearchText(track.artist);
   const albumNorm = normalizeSearchText(track.album);
   const genreNorm = normalizeSearchText(track.genre);
@@ -390,29 +764,17 @@ export function computeTrackRelevanceScore(
   }
   score += Math.round(genreHits * 4);
 
-  // Boost combined "Title Artist" queries (e.g. "Blinding Lights Weeknd")
-  if (
-    parsed.meaningfulTokens.length > 1 &&
-    !titleEval.matchedAllMeaningful &&
-    titleEval.matchedAnyMeaningful &&
-    artistMatch.totalHits > 0
-  ) {
-    const combinedEval = evaluateTokenMatches(
-      `${titleNorm} ${artistNorm}`.trim(),
-      parsed.meaningfulTokens,
-    );
-    if (combinedEval.totalHits === parsed.meaningfulTokens.length) {
-      score += combinedEval.exactHits === parsed.meaningfulTokens.length ? 190 : 135;
-    } else if (combinedEval.totalHits > 1) {
-      score += Math.round(combinedEval.weightedHits * 18);
-    }
-  }
+  // Boost combined "Title Artist", "Artist Title", and "Title by Artist" queries
+  // decisively above spam tracks that stuff the artist name into the title field.
+  const combinedResult = evaluateCombinedTitleArtistMatch(titleNorm, titleBase, artistNorm, parsed);
+  score += combinedResult.bonus;
 
   const matchedAnyMeaningful =
     titleEval.matchedAnyMeaningful ||
     artistMatch.totalHits > 0 ||
     albumMatch.totalHits > 0 ||
     genreMatch.totalHits > 0 ||
+    combinedResult.matchedArtistAndTitle ||
     (parsed.compact.length >= 4 && artistCompact.includes(parsed.compact));
 
   if (!matchedAnyMeaningful) {
@@ -454,24 +816,29 @@ export function computeTrackRelevanceScore(
     score += 4;
   }
 
-  const combinedTitleAlbumArtist = `${normalizeSearchText(track.title)} ${albumNorm} ${artistNorm}`;
+  const combinedTitleAlbumArtist = `${titleNorm} ${albumNorm} ${artistNorm}`;
   const isCoverSpam = COVER_SPAM_TERMS.some(
     (term) => combinedTitleAlbumArtist.includes(term) && !parsed.normalized.includes(term),
   );
   if (isCoverSpam) {
-    score -= 120;
+    score -= 160;
   }
 
-  // Prefer original studio LP recordings over covers/remixes/singles unless user asked for them
-  const combinedTitleAlbum = `${normalizeSearchText(track.title)} ${albumNorm}`;
+  // Prefer original studio LP recordings over covers/remixes/lyric-uploads/singles unless queried
+  const combinedTitleAlbum = `${titleNorm} ${albumNorm}`;
   const isDerivative = DERIVATIVE_TERMS.some(
     (term) => combinedTitleAlbum.includes(term) && !parsed.normalized.includes(term),
   );
+  const isLyricUpload =
+    !parsed.normalized.includes('lyric') &&
+    LYRIC_UPLOAD_TERMS.some((term) => combinedTitleAlbum.includes(term));
+
   const rawAlbumLower = (track.album ?? '').trim().toLowerCase();
   const isSingleCoverAlbum =
     rawAlbumLower.endsWith('- single') || rawAlbumLower.endsWith('(single)');
 
-  if (!isDerivative && !isCoverSpam && titleEval.score >= 380) {
+  const isExactSongIntent = titleEval.score >= 380 || combinedResult.isExactCombined;
+  if (!isDerivative && !isCoverSpam && isExactSongIntent) {
     score += 30;
     if (track.album && !isSingleCoverAlbum && track.album !== 'Wikimedia Commons Audio') {
       score += 22;
@@ -479,10 +846,20 @@ export function computeTrackRelevanceScore(
       score -= 12;
     }
   } else if (isDerivative) {
-    score -= 22;
+    score -= 36;
+  }
+  if (isLyricUpload) {
+    score -= 28;
   }
 
-  if (titleEval.score >= 300) {
+  // Bounded popularity signal breaks ties among equal exact matches (e.g. Imagine Dragons
+  // "Believer" over obscure same-title tracks) without overriding exact artist/title intent.
+  score += extractTrackPopularityScore(track);
+
+  // Bounded personalization boost aligns ties with listener history & preferences.
+  score += computePersonalizationBoostForTrack(track, parsed, personalization);
+
+  if (titleEval.score >= 300 || combinedResult.isExactCombined) {
     score += Math.max(0, 15 - providerRank);
   }
 
@@ -493,9 +870,11 @@ function computeAlbumRelevanceScore(
   album: UnifiedAlbum,
   parsed: ParsedQuery,
   providerRank = 99,
+  personalization?: SearchPersonalizationContext,
 ): number {
   const titleEval = scoreFieldMatch(album.title, parsed);
   const titleNorm = normalizeSearchText(album.title);
+  const titleBase = stripTitleSuffixes(album.title);
   const artistNorm = normalizeSearchText(album.artist);
   const artistMatch = evaluateTokenMatches(artistNorm, parsed.meaningfulTokens);
   const artistCompact = compactSearchText(artistNorm);
@@ -510,24 +889,13 @@ function computeAlbumRelevanceScore(
   }
   score += Math.round(artistMatch.weightedHits * 16);
 
-  if (
-    parsed.meaningfulTokens.length > 1 &&
-    !titleEval.matchedAllMeaningful &&
-    titleEval.matchedAnyMeaningful &&
-    artistMatch.totalHits > 0
-  ) {
-    const combinedEval = evaluateTokenMatches(
-      `${titleNorm} ${artistNorm}`.trim(),
-      parsed.meaningfulTokens,
-    );
-    if (combinedEval.totalHits === parsed.meaningfulTokens.length) {
-      score += combinedEval.exactHits === parsed.meaningfulTokens.length ? 160 : 115;
-    }
-  }
+  const combined = evaluateCombinedTitleArtistMatch(titleNorm, titleBase, artistNorm, parsed);
+  score += Math.round(combined.bonus * 0.85);
 
   if (
     !titleEval.matchedAnyMeaningful &&
     artistMatch.totalHits === 0 &&
+    !combined.matchedArtistAndTitle &&
     !(parsed.compact.length >= 4 && artistCompact.includes(parsed.compact))
   ) {
     return -300;
@@ -542,9 +910,10 @@ function computeAlbumRelevanceScore(
     (term) => combinedAlbumArtist.includes(term) && !parsed.normalized.includes(term),
   );
   if (isCoverSpam) {
-    score -= 120;
+    score -= 140;
   }
-  if (titleEval.score >= 300) {
+  score += computePersonalizationBoostForAlbum(album, personalization);
+  if (titleEval.score >= 300 || combined.isExactCombined) {
     score += Math.max(0, 12 - providerRank);
   }
 
@@ -555,6 +924,7 @@ function computeArtistRelevanceScore(
   artist: UnifiedArtist,
   parsed: ParsedQuery,
   providerRank = 99,
+  personalization?: SearchPersonalizationContext,
 ): number {
   const nameEval = scoreFieldMatch(artist.name, parsed);
   if (!nameEval.matchedAnyMeaningful) {
@@ -563,10 +933,92 @@ function computeArtistRelevanceScore(
   let score = nameEval.score;
   if (artist.artworkUrl) score += 12;
   if (artist.genres.length > 0) score += 6;
+  score += extractArtistPopularityScore(artist);
+  score += computePersonalizationBoostForArtist(artist, personalization);
   if (nameEval.score >= 300) {
     score += Math.max(0, 10 - providerRank);
   }
   return score;
+}
+
+/**
+ * Selects the strongest overall Top Result across Song, Artist, and Album.
+ * Searching an exact artist name (e.g. "Imagine Dragons") promotes the Artist
+ * card; searching a song or "Title Artist" promotes the matching Song card;
+ * searching an exact album title can promote the Album card when stronger.
+ */
+export function computeTopSearchResult(params: {
+  query: string;
+  tracks: readonly UnifiedTrack[];
+  albums: readonly UnifiedAlbum[];
+  artists: readonly UnifiedArtist[];
+  personalization?: SearchPersonalizationContext;
+}): TopSearchResult | null {
+  const parsed = parseQueryForRelevance(params.query);
+  if (!parsed.normalized) return null;
+
+  let bestTrack: { item: UnifiedTrack; score: number; intentScore: number } | null = null;
+  if (params.tracks.length > 0) {
+    const t = params.tracks[0];
+    const score = computeTrackRelevanceScore(t, parsed, 0, params.personalization);
+    if (score > 0) {
+      const titleNorm = normalizeSearchText(t.title);
+      const titleBase = stripTitleSuffixes(t.title);
+      const artistNorm = normalizeSearchText(t.artist);
+      const combined = evaluateCombinedTitleArtistMatch(titleNorm, titleBase, artistNorm, parsed);
+      const exactTitle = titleNorm === parsed.normalized || titleBase === parsed.normalized;
+      let intentScore = score;
+      if (combined.isExactCombined) intentScore += 180;
+      else if (exactTitle) intentScore += 120;
+      bestTrack = { item: t, score, intentScore };
+    }
+  }
+
+  let bestArtist: { item: UnifiedArtist; score: number; intentScore: number } | null = null;
+  if (params.artists.length > 0) {
+    const a = params.artists[0];
+    const score = computeArtistRelevanceScore(a, parsed, 0, params.personalization);
+    if (score > 0) {
+      const exactArtistName = normalizeSearchText(a.name) === parsed.normalized;
+      // When the user searches an exact artist name (and didn't ask for a specific song title),
+      // prefer the Artist hero card over an arbitrary track by that artist.
+      const bestTrackExactTitle =
+        bestTrack &&
+        (normalizeSearchText(bestTrack.item.title) === parsed.normalized ||
+          stripTitleSuffixes(bestTrack.item.title) === parsed.normalized);
+      let intentScore = score;
+      if (exactArtistName && !bestTrackExactTitle) {
+        intentScore += 280;
+      } else if (exactArtistName) {
+        intentScore += 80;
+      }
+      bestArtist = { item: a, score, intentScore };
+    }
+  }
+
+  let bestAlbum: { item: UnifiedAlbum; score: number; intentScore: number } | null = null;
+  if (params.albums.length > 0) {
+    const al = params.albums[0];
+    const score = computeAlbumRelevanceScore(al, parsed, 0, params.personalization);
+    if (score > 0) {
+      const albumTitleNorm = normalizeSearchText(al.title);
+      const exactAlbumTitle =
+        albumTitleNorm === parsed.normalized || stripTitleSuffixes(al.title) === parsed.normalized;
+      const trackCountBoost = al.trackCount && al.trackCount >= 4 ? 40 : 0;
+      let intentScore = score + trackCountBoost;
+      if (exactAlbumTitle && !bestTrack) intentScore += 160;
+      bestAlbum = { item: al, score, intentScore };
+    }
+  }
+
+  const candidates: TopSearchResult[] = [];
+  if (bestTrack) candidates.push({ kind: 'track', item: bestTrack.item, score: bestTrack.intentScore });
+  if (bestArtist) candidates.push({ kind: 'artist', item: bestArtist.item, score: bestArtist.intentScore });
+  if (bestAlbum) candidates.push({ kind: 'album', item: bestAlbum.item, score: bestAlbum.intentScore });
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => b.score - a.score);
+  return candidates[0];
 }
 
 export function sortTracks(
@@ -574,6 +1026,7 @@ export function sortTracks(
   sort: UnifiedSearchSort,
   query: string,
   providerRanks?: ReadonlyMap<string, number>,
+  personalization?: SearchPersonalizationContext,
 ): readonly UnifiedTrack[] {
   if (sort === 'relevance') {
     const parsed = parseQueryForRelevance(query);
@@ -585,6 +1038,7 @@ export function sortTracks(
         item,
         parsed,
         providerRanks?.get(item.canonicalId ?? item.id) ?? 99,
+        personalization,
       ),
     }));
     const filtered = parsed.shouldFilterUnrelated
@@ -620,6 +1074,7 @@ export function sortAlbums(
   sort: UnifiedSearchSort,
   query: string,
   providerRanks?: ReadonlyMap<string, number>,
+  personalization?: SearchPersonalizationContext,
 ): readonly UnifiedAlbum[] {
   if (sort === 'relevance') {
     const parsed = parseQueryForRelevance(query);
@@ -627,7 +1082,12 @@ export function sortAlbums(
     const scored = items.map((item, idx) => ({
       item,
       idx,
-      score: computeAlbumRelevanceScore(item, parsed, providerRanks?.get(item.id) ?? 99),
+      score: computeAlbumRelevanceScore(
+        item,
+        parsed,
+        providerRanks?.get(item.id) ?? 99,
+        personalization,
+      ),
     }));
     const filtered = parsed.shouldFilterUnrelated
       ? scored.filter((entry) => entry.score > 0)
@@ -653,6 +1113,7 @@ export function sortArtists(
   sort: UnifiedSearchSort,
   query: string,
   providerRanks?: ReadonlyMap<string, number>,
+  personalization?: SearchPersonalizationContext,
 ): readonly UnifiedArtist[] {
   if (sort === 'relevance') {
     const parsed = parseQueryForRelevance(query);
@@ -660,7 +1121,12 @@ export function sortArtists(
     const scored = items.map((item, idx) => ({
       item,
       idx,
-      score: computeArtistRelevanceScore(item, parsed, providerRanks?.get(item.id) ?? 99),
+      score: computeArtistRelevanceScore(
+        item,
+        parsed,
+        providerRanks?.get(item.id) ?? 99,
+        personalization,
+      ),
     }));
     const filtered = parsed.shouldFilterUnrelated
       ? scored.filter((entry) => entry.score > 0)
@@ -759,6 +1225,7 @@ export class MusicEngine {
   async search(request: UnifiedSearchRequest): Promise<UnifiedSearchResponse> {
     const startedAt = Date.now();
     const query = request.query.trim();
+    const providerQuery = normalizeQueryForSearch(query) || query;
     const types: readonly MusicEntityType[] =
       request.types && request.types.length > 0 ? request.types : DEFAULT_TYPES;
     const limit = Math.min(Math.max(1, Math.floor(request.limit ?? DEFAULT_LIMIT)), MAX_LIMIT);
@@ -806,7 +1273,7 @@ export class MusicEngine {
     }
 
     const cacheKey = SearchCache.buildKey({
-      query,
+      query: providerQuery,
       types,
       providers: targetProviders.map((p) => p.id),
       page,
@@ -837,7 +1304,7 @@ export class MusicEngine {
     const executions =
       request.fastSettle && nonYouTubeProviders.length > 1
         ? await this.executeProvidersWithFastSettle(nonYouTubeProviders, {
-            query,
+            query: providerQuery,
             types,
             limit,
             page,
@@ -850,7 +1317,7 @@ export class MusicEngine {
         : await Promise.all(
             nonYouTubeProviders.map((provider) =>
               this.executeProviderSearch(provider, {
-                query,
+                query: providerQuery,
                 types,
                 limit,
                 page,
@@ -894,13 +1361,14 @@ export class MusicEngine {
     // to yield any relevant playable match for the query.
     if (deferredYouTubeProviders.length > 0 && !request.signal?.aborted) {
       const parsedQuery = parseQueryForRelevance(query);
+      const minThreshold = parsedQuery.meaningfulTokens.length >= 2 ? 180 : 1;
       const hasPlayableNonYouTubeTrack = allTracks.some(
         (t) =>
           t.providerId !== 'youtube' &&
           t.availability === 'available' &&
           (t.playbackType === 'direct-audio' || t.playbackType === 'official-embed') &&
           (!parsedQuery.shouldFilterUnrelated ||
-            computeTrackRelevanceScore(t, parsedQuery) > 0),
+            computeTrackRelevanceScore(t, parsedQuery) >= minThreshold),
       );
       const hasNonTrackResults =
         !types.includes('track') && (allAlbums.length > 0 || allArtists.length > 0);
@@ -909,7 +1377,7 @@ export class MusicEngine {
         const ytExecutions = await Promise.all(
           deferredYouTubeProviders.map((provider) =>
             this.executeProviderSearch(provider, {
-              query,
+              query: providerQuery,
               types,
               limit,
               page,
